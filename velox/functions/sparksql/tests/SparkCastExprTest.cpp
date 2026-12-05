@@ -22,7 +22,7 @@
 #include "velox/functions/prestosql/tests/CastBaseTest.h"
 #include "velox/functions/sparksql/SparkQueryConfig.h"
 #include "velox/functions/sparksql/registration/Register.h"
-#include "velox/functions/sparksql/tests/TimestampParsingTestCases.h"
+#include "velox/functions/sparksql/tests/JsonTestUtil.h"
 #include "velox/parse/TypeResolver.h"
 
 using namespace facebook::velox;

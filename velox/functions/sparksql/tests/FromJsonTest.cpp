@@ -18,7 +18,6 @@
 #include "velox/common/base/tests/GTestUtils.h"
 #include "velox/functions/sparksql/TimestampUtils.h"
 #include "velox/functions/sparksql/tests/JsonTestUtil.h"
-#include "velox/functions/sparksql/tests/TimestampParsingTestCases.h"
 
 using namespace facebook::velox::test;
 
