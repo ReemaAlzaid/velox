@@ -16,6 +16,7 @@
 #pragma once
 
 #include <gtest/gtest.h>
+#include <optional>
 
 #include "velox/type/TimestampConversion.h"
 #include "velox/type/tz/TimeZoneMap.h"
@@ -72,12 +73,48 @@ inline const std::vector<TimestampTimeZoneTestCase>
          Timestamp(1'615'689'000, 0)},
 };
 
+/// Explicit zones applied to 1970-01-01T00:00:00, with fixed UTC expectations.
+struct TimestampOffsetTestCase {
+  std::string timeZone;
+  int64_t expectedSeconds;
+};
+
+/// Valid fixed offsets, including Etc/GMT names whose signs are inverted.
+inline const std::vector<TimestampOffsetTestCase> kTimestampOffsetTestCases = {
+    {"GMT+05:30", -19'800},
+    {"GMT-00:30", 1'800},
+    {"UTC-0530", 19'800},
+    {"UT+053045", -19'845},
+    {"GMT+5:30:45", -19'845},
+    {"GMT+05:3", -18'180},
+    {"GMT+1:2", -3'720},
+    {"GMT+1:02:03", -3'723},
+    {"UTC-0:0", 0},
+    {"UT+00:00:01", -1},
+    {"GMT+18:0", -64'800},
+    {"UTC-18:00:00", 64'800},
+    {"Etc/GMT+5", 18'000},
+    {"Etc/GMT-14", -50'400},
+};
+
+/// Malformed offsets, out-of-range fields, trailing text, and incorrect casing.
+inline const std::vector<std::string> kInvalidTimestampOffsetZones = {
+    "GMT+05oops",   "GMT+05:99",     "GMT+00garbage", "GMT+05:30junk",
+    "GMT+18:00:01", "GMT+19",        "GMT+5:3:45",    "GMT+5:30:4",
+    "GMT+18:0:00",  "GMT+18:00:0",   "GMT+05:30:000", "GMT+005",
+    "GMT+00530",    "gmt+05:30",     "EtcGMT+05",     "Etc/GMT+05",
+    "Etc/GMT+5:30", "Etc/GMT+5junk", "Etc/GMT+13",    "Etc/GMT-15",
+};
+
 /// A time-only input and its resolved timezone, which supplies today's date.
 /// secondsOfDay records the parsed local time before timezone adjustment.
+/// offsetSeconds supplies independent expectations for offsets outside the
+/// timezone table, including second-level offsets.
 struct TimeOnlyTimestampTestCase {
   std::string input;
   std::string effectiveZone;
   int64_t secondsOfDay;
+  std::optional<int32_t> offsetSeconds = std::nullopt;
 };
 
 /// Successful time-only forms shared by CAST and from_json, including explicit
@@ -90,6 +127,9 @@ inline const std::vector<TimeOnlyTimestampTestCase>
         {"10:20:30 Asia/Tokyo", "Asia/Tokyo", 37'230},
         {"10:20:30+14:00", "+14:00", 37'230},
         {"10:20:30-12:00", "-12:00", 37'230},
+        {"T10:20:30 GMT+18", "GMT+18", 37'230, 64'800},
+        {"T10:20:30 UTC-18", "UTC-18", 37'230, -64'800},
+        {"T10:20:30 GMT+05:30:45", "GMT+05:30:45", 37'230, 19'845},
         {"T10:20:30 ", "America/Los_Angeles", 37'230},
         {"T01\t", "America/Los_Angeles", 3'600},
         {" 10:20:30", "America/Los_Angeles", 37'230},
@@ -117,15 +157,30 @@ void assertTimeOnlyTimestamp(
     const TimeOnlyTimestampTestCase& testCase,
     Evaluate&& evaluate) {
   SCOPED_TRACE(testCase.input);
-  const auto* zone = tz::locateZone(testCase.effectiveZone);
-  const auto before = util::toDate(Timestamp::now(), zone);
+  const auto* zone = testCase.offsetSeconds.has_value()
+      ? nullptr
+      : tz::locateZone(testCase.effectiveZone);
+  const auto currentDay = [&]() -> int64_t {
+    const auto now = Timestamp::now();
+    if (testCase.offsetSeconds.has_value()) {
+      const auto localSeconds = now.getSeconds() + *testCase.offsetSeconds;
+      // Floor division also handles dates before the epoch.
+      return localSeconds / 86'400 - (localSeconds % 86'400 < 0);
+    }
+    return util::toDate(now, zone);
+  };
+  const auto before = currentDay();
   const auto result = evaluate();
-  const auto after = util::toDate(Timestamp::now(), zone);
+  const auto after = currentDay();
   DecodedVector decoded(*result);
   ASSERT_FALSE(decoded.isNullAt(0));
   const auto actual = decoded.valueAt<Timestamp>(0);
-  const auto expected = [&](int32_t day) {
-    Timestamp timestamp(int64_t{day} * 86'400 + testCase.secondsOfDay, 0);
+  const auto expected = [&](int64_t day) {
+    if (testCase.offsetSeconds.has_value()) {
+      return Timestamp(
+          day * 86'400 + testCase.secondsOfDay - *testCase.offsetSeconds, 0);
+    }
+    Timestamp timestamp(day * 86'400 + testCase.secondsOfDay, 0);
     timestamp.toGMT(*zone);
     return timestamp;
   };

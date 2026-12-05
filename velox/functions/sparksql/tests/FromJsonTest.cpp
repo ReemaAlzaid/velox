@@ -1433,7 +1433,7 @@ TEST_F(FromJsonTest, timestampStringCompatibility) {
     assertTimeOnlyTimestamp(testCase, [&] {
       const auto json = "{\"a\":" + folly::toJson(testCase.input) + "}";
       const auto result = evaluate(
-          createFromJson(ROW({"a"}, {TIMESTAMP()})),
+          createFromJson(ROW("a", TIMESTAMP())),
           makeRowVector({makeFlatVector<std::string>({json})}));
       EXPECT_FALSE(result->isNullAt(0));
       return result->as<RowVector>()->childAt(0);
@@ -1493,6 +1493,33 @@ TEST_F(FromJsonTest, timestampTimeZoneCaseSensitivity) {
       makeNamedRowVector("a", makeNullableFlatVector<Timestamp>(expected)));
 }
 
+TEST_F(FromJsonTest, timestampOffsets) {
+  setQueryTimeZone("America/Los_Angeles");
+  std::vector<std::string> input;
+  std::vector<std::optional<Timestamp>> expected;
+  for (const auto& testCase : kTimestampOffsetTestCases) {
+    input.push_back(
+        "{\"a\":\"1970-01-01T00:00:00 " + testCase.timeZone + "\"}");
+    expected.emplace_back(Timestamp(testCase.expectedSeconds, 0));
+  }
+  for (const auto& zone : kInvalidTimestampOffsetZones) {
+    input.push_back("{\"a\":\"1970-01-01T00:00:00 " + zone + "\"}");
+    expected.emplace_back(std::nullopt);
+  }
+  const auto values = makeFlatVector<std::string>(input);
+  testFromJson(
+      values,
+      makeNamedRowVector("a", makeNullableFlatVector<Timestamp>(expected)));
+  // JSON TIMESTAMP_UTC rejects explicit zones, including valid offsets.
+  testFromJson(
+      values,
+      makeNamedRowVector(
+          "a",
+          makeNullableFlatVector<Timestamp>(
+              std::vector<std::optional<Timestamp>>(input.size()),
+              TIMESTAMP_UTC())));
+}
+
 TEST_F(FromJsonTest, timestampUtcJsonRules) {
   setQueryTimeZone("America/Los_Angeles");
   auto expected = makeNullableFlatVector<Timestamp>(
@@ -1534,7 +1561,7 @@ TEST_F(FromJsonTest, timestampTimeZoneResolution) {
       assertEqualVectors(
           makeNamedRowVector(
               "a", makeFlatVector<Timestamp>({testCase.expectedTimestamp})),
-          evaluateFromJson(input, ROW({"a"}, {TIMESTAMP()})));
+          evaluateFromJson(input, ROW("a", TIMESTAMP())));
 
       // JSON TIMESTAMP_UTC preserves local fields and rejects explicit zones.
       const auto expectedTimestampUtc = explicitTimeZone
@@ -1545,7 +1572,7 @@ TEST_F(FromJsonTest, timestampTimeZoneResolution) {
               "a",
               makeNullableFlatVector<Timestamp>(
                   {expectedTimestampUtc}, TIMESTAMP_UTC())),
-          evaluateFromJson(input, ROW({"a"}, {TIMESTAMP_UTC()})));
+          evaluateFromJson(input, ROW("a", TIMESTAMP_UTC())));
     }
   }
 }

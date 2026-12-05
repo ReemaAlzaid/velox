@@ -51,8 +51,18 @@ Expected<util::ParsedTimestampWithTimeZone> parseSparkTimestamp(
       str.data(), str.size(), util::TimestampParseMode::kSparkCast);
   if (timeOnly && parsed.hasValue()) {
     auto& value = parsed.value();
-    const auto* zone = value.timeZone ? value.timeZone : sessionTimeZone;
-    const auto days = util::toDate(Timestamp::now(), zone);
+    const auto* zone = value.timeZone;
+    auto now = Timestamp::now();
+    if (!zone) {
+      if (value.offsetMillis.has_value()) {
+        now = Timestamp(
+            now.getSeconds() + *value.offsetMillis / util::kMillisPerSecond,
+            now.getNanos());
+      } else {
+        zone = sessionTimeZone;
+      }
+    }
+    const auto days = util::toDate(now, zone);
     value.timestamp = Timestamp(
         static_cast<int64_t>(days) * util::kSecsPerDay +
             value.timestamp.getSeconds(),

@@ -2191,6 +2191,54 @@ TEST_F(SparkCastExprTest, stringToTimestampParsingCompatibility) {
   }
 }
 
+TEST_F(SparkCastExprTest, stringToTimestampOffsets) {
+  using namespace functions::sparksql::test;
+  std::vector<std::string> values;
+  std::vector<Timestamp> expected;
+  for (const auto& testCase : kTimestampOffsetTestCases) {
+    values.push_back("1970-01-01T00:00:00 " + testCase.timeZone);
+    expected.emplace_back(testCase.expectedSeconds, 0);
+  }
+  const auto valid = makeRowVector({makeFlatVector<std::string>(values)});
+  for (const auto ansiEnabled : {false, true}) {
+    SCOPED_TRACE(ansiEnabled);
+    queryCtx_->testingOverrideConfigUnsafe({
+        {SparkQueryConfig::qualify(SparkQueryConfig::kAnsiEnabled),
+         std::to_string(ansiEnabled)},
+        {core::QueryConfig::kSessionTimezone, "America/Los_Angeles"},
+        {core::QueryConfig::kAdjustTimestampToTimezone, "true"},
+    });
+    for (const auto isTryCast : {false, true}) {
+      SCOPED_TRACE(isTryCast);
+      assertEqualVectors(
+          makeFlatVector<Timestamp>(expected),
+          evaluateCast(VARCHAR(), TIMESTAMP(), valid, isTryCast));
+      // CAST to TIMESTAMP_UTC ignores valid explicit zones.
+      assertEqualVectors(
+          makeFlatVector<Timestamp>(
+              std::vector<Timestamp>(values.size(), Timestamp(0, 0)),
+              TIMESTAMP_UTC()),
+          evaluateCast(VARCHAR(), TIMESTAMP_UTC(), valid, isTryCast));
+    }
+    for (const auto& zone : kInvalidTimestampOffsetZones) {
+      SCOPED_TRACE(zone);
+      const auto input = makeRowVector(
+          {makeFlatVector<std::string>({"1970-01-01T00:00:00 " + zone})});
+      for (const auto& type :
+           std::vector<TypePtr>{TIMESTAMP(), TIMESTAMP_UTC()}) {
+        SCOPED_TRACE(type->toString());
+        EXPECT_TRUE(evaluateCast(VARCHAR(), type, input, true)->isNullAt(0));
+        if (ansiEnabled) {
+          VELOX_ASSERT_THROW(
+              evaluateCast(VARCHAR(), type, input), "Unknown timezone value");
+        } else {
+          EXPECT_TRUE(evaluateCast(VARCHAR(), type, input)->isNullAt(0));
+        }
+      }
+    }
+  }
+}
+
 TEST_F(SparkCastExprTest, stringToTimestampTimeZoneResolution) {
   using namespace functions::sparksql::test;
   for (const auto ansiEnabled : {false, true}) {

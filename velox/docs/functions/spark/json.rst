@@ -33,7 +33,7 @@ JSON Functions
     A TIMESTAMP string without an explicit time zone uses the session time zone;
     an integer represents seconds since the epoch.
 
-    TIMESTAMP strings share the Spark-compatible parser used by
+    TIMESTAMP strings first use the Spark-compatible parser used by
     ``CAST(... AS TIMESTAMP)``. Hour-only forms such as ``"1970-01-01T01"``
     and forms without seconds such as ``"1970-01-01 10:20"`` are accepted.
     A time zone suffix requires seconds, so ``"1970-01-01T01Z"`` and
@@ -41,6 +41,12 @@ JSON Functions
     Time zone names are case-sensitive, including ``UTC``, ``Z``, ``Etc/UTC``,
     region IDs such as ``America/Los_Angeles``, and fixed-offset aliases such as
     ``GMT+01:00`` and ``UT+01:00``. Lowercase variants are rejected.
+
+    If this parse fails, ``from_json`` retries after removing all occurrences
+    of uppercase ``GMT``, following Spark's legacy JSON fallback. For example,
+    ``"2021-07-01GMTT10:20:30"`` is parsed as ``"2021-07-01T10:20:30"``.
+    Neither ``CAST(... AS TIMESTAMP)`` nor TIMESTAMP_UTC parsing applies this
+    fallback.
 
     Time-only strings such as ``"10:20:30"``, ``"T10:20:30"``, and ``"T01"``
     use the current date in the explicit time zone, or in the session time zone
@@ -91,8 +97,10 @@ JSON Functions
 
     * Does not support ``spark.sql.legacy.json.allowEmptyString.enabled = true``.
 
-    * DATE schemas require ``spark.sql.legacy.timeParserPolicy=CORRECTED`` and
+    * DATE and TIMESTAMP schemas require
+      ``spark.sql.legacy.timeParserPolicy=CORRECTED`` and
       ``spark.sql.legacy.json.enableDateTimeParsingFallback`` to be unset or true.
+      Setting this fallback configuration to false is not supported.
 
     * Does not support schemas that include a corrupt record column, for example, the Spark function below is not supported. ::
 

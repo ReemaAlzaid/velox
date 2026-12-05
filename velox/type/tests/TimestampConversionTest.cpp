@@ -483,6 +483,55 @@ TEST(DateTimeUtilTest, sparkTimestampTimeZoneCaseSensitivity) {
                   .hasError());
 }
 
+TEST(DateTimeUtilTest, sparkTimestampOffsetAliases) {
+  const std::vector<std::pair<std::string, int64_t>> offsets = {
+      {"+05:30", 19'800},
+      {"-03:30", -12'600},
+      {"+00:30", 1'800},
+      {"-00:30", -1'800},
+      {"+5", 18'000},
+      {"+0530", 19'800},
+      {"+053045", 19'845},
+      {"+5:30:45", 19'845},
+      {"+05:3", 18'180},
+      {"+1:2", 3'720},
+      {"+1:02:03", 3'723},
+      {"-0:0", 0},
+      {"+00:00:01", 1},
+      {"+18:0", 64'800},
+      {"-18:00:00", -64'800},
+  };
+  for (const auto* prefix : {"GMT", "UTC", "UT", ""}) {
+    for (const auto& [suffix, offsetSeconds] : offsets) {
+      const auto input = "1970-01-01T00:00:00 " + std::string(prefix) + suffix;
+      SCOPED_TRACE(input);
+      const auto parsed = fromTimestampWithTimezoneString(
+          StringView(input), TimestampParseMode::kSparkCast);
+      ASSERT_TRUE(parsed.hasValue());
+      EXPECT_EQ(
+          fromParsedTimestampWithTimeZone(
+              parsed.value(), tz::locateZone("America/Los_Angeles")),
+          Timestamp(-offsetSeconds, 0));
+    }
+  }
+}
+
+TEST(DateTimeUtilTest, sparkInvalidTimestampOffsets) {
+  for (const auto* zone : {
+           "GMT+05oops",    "UTC+05:30junk", "UT+00garbage",  "GMT+05:99",
+           "UTC+18:00:01",  "UT+19",         "GMT+5:3:45",    "GMT+5:30:4",
+           "GMT+18:0:00",   "GMT+18:00:0",   "GMT+05:30:000", "GMT+005",
+           "GMT+00530",     "gmt+05:30",     "Etc/GMT+05",    "Etc/GMT+5:30",
+           "Etc/GMT+5junk", "Etc/GMT+13",    "Etc/GMT-15",
+       }) {
+    SCOPED_TRACE(zone);
+    const auto input = "1970-01-01T00:00:00 " + std::string(zone);
+    EXPECT_TRUE(fromTimestampWithTimezoneString(
+                    StringView(input), TimestampParseMode::kSparkCast)
+                    .hasError());
+  }
+}
+
 TEST(DateTimeUtilTest, sparkInvalidTimeErrors) {
   for (const auto* input : {
            "1970-01-01T01Z",

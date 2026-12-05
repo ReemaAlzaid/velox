@@ -767,7 +767,10 @@ when no timezone is specified. This also applies to explicit numeric offsets:
 For time-only forms beginning with ``T``, ``T`` must be the first character:
 ``" T10:20:30"`` is invalid. Leading whitespace remains accepted for
 unprefixed time-only values such as ``" 10:20:30"``.
-The Spark ``from_json`` function uses the same timestamp parsing rules.
+For TIMESTAMP strings, ``from_json`` first uses the same parser. Its legacy
+JSON fallback retries failed parsing after removing all occurrences of uppercase
+``GMT``. ``CAST`` does not apply this fallback. See :spark:func:`from_json` for
+the supported parser configuration.
 
 A local timestamp in a daylight-saving gap is shifted forward by the length
 of the gap. For example, ``"2021-03-14 02:30:00 America/Los_Angeles"`` is
