@@ -31,7 +31,7 @@ static constexpr const char* kDenyPrecisionLoss = "_deny_precision_loss";
 // Correction can exceed the result precision when the dividend has fewer
 // integral digits than the divisor.
 template <typename TExec>
-struct DecimalPmodFunction {
+struct DecimalPmodFunction : DecimalRemainderBase {
   template <typename A, typename B>
   void initialize(
       const std::vector<TypePtr>& inputTypes,
@@ -47,10 +47,7 @@ struct DecimalPmodFunction {
                                      dividendPrecision - dividendScale,
                                      divisorPrecision - divisorScale) +
         resultScale;
-    dividendFactor_ =
-        velox::DecimalUtil::kPowersOfTen[resultScale - dividendScale];
-    divisorFactor_ =
-        velox::DecimalUtil::kPowersOfTen[resultScale - divisorScale];
+    initializeBase(dividendScale, divisorScale);
     resultLimit_ = velox::DecimalUtil::kPowersOfTen[resultPrecision];
     ansiEnabled_ = SparkQueryConfig{config}.ansiEnabled();
   }
@@ -77,36 +74,21 @@ struct DecimalPmodFunction {
   }
 
   std::optional<int128_t> compute(int128_t dividend, int128_t divisor) const {
-    int128_t scaledDividend;
-    int128_t scaledDivisor;
-    if (!__builtin_mul_overflow(dividend, dividendFactor_, &scaledDividend) &&
-        !__builtin_mul_overflow(divisor, divisorFactor_, &scaledDivisor)) {
-      auto result = scaledDividend % scaledDivisor;
-      if (result < 0 && scaledDivisor > 0) {
-        result += scaledDivisor;
-      }
-      if (result <= -resultLimit_ || result >= resultLimit_) {
-        return std::nullopt;
-      }
-      return result;
-    }
-
-    // A 38-digit decimal scaled by up to 10^38 needs at most 76 digits.
-    // Keep the correction and precision check wide before narrowing.
-    const int256_t wideDividend = int256_t(dividend) * dividendFactor_;
-    const int256_t wideDivisor = int256_t(divisor) * divisorFactor_;
-    int256_t result = wideDividend % wideDivisor;
-    if (result < 0 && wideDivisor > 0) {
-      result += wideDivisor;
-    }
-    if (result <= -resultLimit_ || result >= resultLimit_) {
-      return std::nullopt;
-    }
-    return result.convert_to<int128_t>();
+    return applyRemainder(
+        dividend,
+        divisor,
+        [this](
+            auto result, const auto& scaledDivisor) -> std::optional<int128_t> {
+          if (result < 0 && scaledDivisor > 0) {
+            result += scaledDivisor;
+          }
+          if (result <= -resultLimit_ || result >= resultLimit_) {
+            return std::nullopt;
+          }
+          return static_cast<int128_t>(result);
+        });
   }
 
-  int128_t dividendFactor_;
-  int128_t divisorFactor_;
   int128_t resultLimit_;
   bool ansiEnabled_ = false;
 };

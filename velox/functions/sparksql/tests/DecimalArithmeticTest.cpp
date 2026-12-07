@@ -463,6 +463,19 @@ TEST_F(DecimalArithmeticTest, pmodWideRescaling) {
                   {makeNullableLongDecimalVector({"1", "-1"}, DECIMAL(38, 38)),
                    makeNullableLongDecimalVector(
                        {maximum, negativeMaximum}, DECIMAL(38, 0))})));
+      // The aligned divisor exceeds int128, but the positive correction fits
+      // the result precision. Keep the divisor wide until after correction.
+      const auto corrected = "90000000000000000000000000000000000000";
+      assertEqualVectors(
+          makeNullableLongDecimalVector({corrected}, DECIMAL(38, 1)),
+          evaluate(
+              expression,
+              makeRowVector(
+                  {makeNullableLongDecimalVector(
+                       {std::string("-") + corrected}, DECIMAL(38, 1)),
+                   makeNullableLongDecimalVector(
+                       {"18000000000000000000000000000000000000"},
+                       DECIMAL(38, 0))})));
     }
   }
 }
