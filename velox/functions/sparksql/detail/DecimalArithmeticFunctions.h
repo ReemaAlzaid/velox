@@ -20,6 +20,43 @@
 
 namespace facebook::velox::functions::sparksql::detail {
 
+/// Shared scale alignment and signed remainder calculation for decimal
+/// remainder and pmod. The caller handles a zero divisor. The finish callback
+/// receives the remainder and scaled divisor at the same width, before any
+/// narrowing, and must return the same type for both int128_t and int256_t.
+struct DecimalRemainderBase {
+ protected:
+  void initializeBase(uint8_t dividendScale, uint8_t divisorScale) {
+    const auto resultScale = std::max(dividendScale, divisorScale);
+    dividendFactor_ =
+        velox::DecimalUtil::kPowersOfTen[resultScale - dividendScale];
+    divisorFactor_ =
+        velox::DecimalUtil::kPowersOfTen[resultScale - divisorScale];
+  }
+
+  template <typename Finish>
+  auto applyRemainder(int128_t dividend, int128_t divisor, Finish&& finish)
+      const {
+    int128_t scaledDividend;
+    int128_t scaledDivisor;
+    if (!__builtin_mul_overflow(dividend, dividendFactor_, &scaledDividend) &&
+        !__builtin_mul_overflow(divisor, divisorFactor_, &scaledDivisor)) {
+      return finish(scaledDividend % scaledDivisor, scaledDivisor);
+    }
+
+    // A 38-digit decimal scaled by up to 10^38 needs at most 76 digits.
+    // Keep the correction and precision check wide before narrowing.
+    const int256_t wideDividend = int256_t(dividend) * dividendFactor_;
+    const int256_t wideDivisor = int256_t(divisor) * divisorFactor_;
+    const int256_t remainder = wideDividend % wideDivisor;
+    return finish(remainder, wideDivisor);
+  }
+
+ private:
+  int128_t dividendFactor_;
+  int128_t divisorFactor_;
+};
+
 /// Rescaling and the addition itself, shared by the four add and subtract
 /// functions below. Subtraction is an addition of the negated argument and
 /// the checked forms differ only in how they report overflow, so the
