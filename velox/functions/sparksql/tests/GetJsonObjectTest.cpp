@@ -350,6 +350,19 @@ TEST_F(GetJsonObjectTest, number) {
   EXPECT_EQ(getJsonObject(R"({"f": -21.010})", "$.f"), "-21.01");
   EXPECT_EQ(getJsonObject(R"({"f": 21e3})", "$.f"), "21000.0");
   EXPECT_EQ(getJsonObject(R"({"f": -21E-3})", "$.f"), "-0.021");
+  EXPECT_EQ(getJsonObject(R"({"f": 1e400})", "$.f"), R"("Infinity")");
+  EXPECT_EQ(getJsonObject(R"({"f": [-1e400]})", "$.f[0]"), R"("-Infinity")");
+  EXPECT_EQ(getJsonObject(R"({"f":1.0e400})", "$.f"), R"("Infinity")");
+  EXPECT_EQ(getJsonObject(R"({"f":-1e400})", "$.f"), R"("-Infinity")");
+  EXPECT_EQ(getJsonObject(R"({"f":1e309})", "$.f"), R"("Infinity")");
+  EXPECT_EQ(getJsonObject(R"({"f":01e400})", "$.f"), std::nullopt);
+  EXPECT_EQ(getJsonObject(R"({"f":-01e400})", "$.f"), std::nullopt);
+  EXPECT_EQ(getJsonObject(R"({"f":1.e400})", "$.f"), std::nullopt);
+  EXPECT_EQ(getJsonObject(R"({"f":.1e400})", "$.f"), std::nullopt);
+  EXPECT_EQ(getJsonObject(R"({"f":1e})", "$.f"), std::nullopt);
+  EXPECT_EQ(getJsonObject("01e400", "$"), std::nullopt);
+  EXPECT_EQ(getJsonObject("-01e400", "$"), std::nullopt);
+  EXPECT_EQ(getJsonObject("1.e400", "$"), std::nullopt);
   EXPECT_EQ(getJsonObject(R"({"i": +0})", "$.i"), std::nullopt);
   EXPECT_EQ(getJsonObject(R"({"i": -00})", "$.i"), std::nullopt);
   EXPECT_EQ(getJsonObject(R"({"i": 00})", "$.i"), std::nullopt);
@@ -369,6 +382,20 @@ TEST_F(GetJsonObjectTest, number) {
           R"({"nested": {"num": -1234567890123456789012345678901234567890 }})",
           "$.nested.num"),
       "-1234567890123456789012345678901234567890");
+}
+
+TEST_F(GetJsonObjectTest, longRowBeforeShorterRows) {
+  // The function reuses one buffer across rows. The second row is a truncated
+  // copy of the first and must not see the bytes the first left.
+  auto input = makeFlatVector<std::string>(
+      {R"({"name": "Alice", "age": 5, "id": "001"})",
+       R"({"name": "Alice", "age")",
+       R"({"id": "7"})"});
+  auto expected =
+      makeNullableFlatVector<std::string>({"001", std::nullopt, "7"});
+  velox::test::assertEqualVectors(
+      expected,
+      evaluate("get_json_object(c0, '$.id')", makeRowVector({input})));
 }
 
 } // namespace

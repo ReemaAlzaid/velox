@@ -88,14 +88,21 @@ class RecordingMaterializer final
     co_return entries;
   }
 
-  bool hasLoadedStripe(uint32_t stripeIndex) const override {
-    return keptStripe_ == stripeIndex;
+  const ProjectedStripe* loadedStripe(uint32_t stripeIndex) const override {
+    if (!keptStripe_.has_value() ||
+        keptStripe_->selection.stripeIndex != stripeIndex) {
+      return nullptr;
+    }
+    return &keptStripe_.value();
   }
 
-  // Makes hasLoadedStripe() report that the materializer keeps the streams of
-  // the stripe 'stripeIndex', or of no stripe when it is nullopt.
+  // Makes loadedStripe() report that the materializer keeps the stripe
+  // 'stripeIndex', or no stripe when it is nullopt.
   void setKeptStripe(std::optional<uint32_t> stripeIndex) {
-    keptStripe_ = stripeIndex;
+    keptStripe_.reset();
+    if (stripeIndex.has_value()) {
+      keptStripe_.emplace().selection.stripeIndex = stripeIndex.value();
+    }
   }
 
   // Returns the stripe that 'entries' were materialized from.
@@ -125,8 +132,8 @@ class RecordingMaterializer final
       [](size_t capacity) { return folly::IOBuf::create(capacity); }};
   std::function<void(const ProjectedStripe&)> onMaterialize_;
   std::atomic_uint32_t numMaterializeCalls_{0};
-  // The stripe whose streams hasLoadedStripe() reports as kept.
-  std::optional<uint32_t> keptStripe_;
+  // The stripe that loadedStripe() reports as kept.
+  std::optional<ProjectedStripe> keptStripe_;
   // The stripes of the entries that the test has not taken, by entries.
   folly::Synchronized<folly::F14FastMap<const Entries*, ProjectedStripe>>
       stripes_;
@@ -287,6 +294,23 @@ TEST_P(IndexScanCursorTest, skipsLoadingAStripeThatTheMaterializerHolds) {
   cursor->reset();
 }
 
+// With a co-load, a seek resolves its lower bound in the key chunk of the
+// stripe that the materializer holds, so the held stripe must come with it.
+TEST_P(IndexScanCursorTest, coLoadSeekRequiresTheKeyChunkOfAHeldStripe) {
+  writeStripeKeyStreamData(
+      makeEvenKeyBatches(*vectorMaker_, /*numBatches=*/3),
+      /*enableStreamChecksums=*/false);
+  const auto rowType = ROW({{"key", BIGINT()}, {"value", INTEGER()}});
+  NimbleIterator::Options options;
+  options.forGet = true;
+  auto cursor = makeCursor(std::move(options));
+  // The stripe that the recording materializer keeps has no key chunk.
+  materializer_->setKeptStripe(1);
+  NIMBLE_ASSERT_THROW(
+      cursor->seek(makePointLookup(rowType, {"key"}, 202)),
+      "A co-loaded stripe must come with its key chunk");
+}
+
 TEST_P(IndexScanCursorTest, collectsTimingsOnlyWhenEnabled) {
   writeResumeKeyTestData(/*rowsPerBatch=*/4, /*numBatches=*/3);
   const auto rowType = ROW({{"key", BIGINT()}, {"value", INTEGER()}});
@@ -393,7 +417,7 @@ TEST_P(IndexScanCursorTest, rejectsChecksumVerificationChangeDuringAScan) {
   auto cursor = makeCursor();
   cursor->setVerifyStreamChecksums(true);
   EXPECT_EQ(cursor->seekToFirst(), std::optional<RowRange>(RowRange{0, 12}));
-  NIMBLE_ASSERT_THROW(
+  NIMBLE_ASSERT_USER_THROW(
       cursor->setVerifyStreamChecksums(false),
       "Stream checksum verification must not change during a scan");
 
@@ -471,8 +495,8 @@ TEST_P(IndexScanCursorTest, releasesSelectiveReaderStripeOwnership) {
       /*cacheData=*/false,
       /*verifyStreamChecksums=*/false);
   auto file = std::make_shared<InMemoryReadFile>(std::string_view(sinkData_));
-  auto input =
-      std::make_unique<velox::dwio::common::BufferedInput>(file, *leafPool_);
+  auto input = std::make_unique<velox::dwio::common::BufferedInput>(
+      file, velox::FileIoContext{.pool = leafPool_.get()});
   auto readerBase = ReaderBase::create(std::move(input), options);
   std::weak_ptr<ReaderBase> owner = readerBase;
   {
@@ -502,29 +526,12 @@ TEST_P(IndexScanCursorTest, seeksFirstMiddleAndLastPoints) {
     EXPECT_EQ(stripe.selection.selectedRowRange(), RowRange(row, row + 1));
     cursor->reset();
   }
-}
-
-TEST_P(IndexScanCursorTest, seeksKeys) {
-  writeResumeKeyTestData(/*rowsPerBatch=*/4, /*numBatches=*/3);
-  const auto rowType = ROW({{"key", BIGINT()}, {"value", INTEGER()}});
-  auto cursor = makeCursor();
-  for (const uint32_t row : {0, 5, 11}) {
-    SCOPED_TRACE(row);
-    const auto range =
-        cursor->seek(*makePointLookup(rowType, {"key"}, row).lowerKey);
-    EXPECT_EQ(range, std::optional<RowRange>(RowRange{row, row + 1}));
-    const auto& stripe = nextStripe(*cursor, row);
-    EXPECT_EQ(stripe.selection.stripeIndex, row / 4);
-    EXPECT_EQ(stripe.selection.selectedRowRange(), RowRange(row, row + 1));
-    cursor->reset();
-  }
 
   // A key without rows is a miss, and the cursor seeks again afterwards.
   EXPECT_EQ(
-      cursor->seek(*makePointLookup(rowType, {"key"}, 1'000).lowerKey),
-      std::nullopt);
+      cursor->seek(makePointLookup(rowType, {"key"}, 1'000)), std::nullopt);
   EXPECT_EQ(
-      cursor->seek(*makePointLookup(rowType, {"key"}, 7).lowerKey),
+      cursor->seek(makePointLookup(rowType, {"key"}, 7)),
       std::optional<RowRange>(RowRange{7, 8}));
   cursor->reset();
 }
@@ -580,12 +587,29 @@ TEST_P(IndexScanCursorTest, rejectsConsumedAndBackwardStripesWithoutDequeuing) {
 
 TEST_P(IndexScanCursorTest, boundsPrefetchForAllLimitModes) {
   writeResumeKeyTestData(/*rowsPerBatch=*/4, /*numBatches=*/6);
-  for (const uint32_t limit : {0, 1, 2, 3, 4, 10}) {
-    SCOPED_TRACE(limit);
+  struct TestParam {
+    uint32_t numPrefetchBatches;
+    uint32_t limit;
+
+    std::string debugString() const {
+      return fmt::format(
+          "numPrefetchBatches {}, limit {}", numPrefetchBatches, limit);
+    }
+  };
+  std::vector<TestParam> testSettings;
+  for (const uint32_t numPrefetchBatches : {1, 2}) {
+    for (const uint32_t limit : {0, 1, 2, 3, 4, 10}) {
+      testSettings.push_back({numPrefetchBatches, limit});
+    }
+  }
+  for (const auto& testData : testSettings) {
+    SCOPED_TRACE(testData.debugString());
+    const auto limit = testData.limit;
     auto executor = std::make_unique<folly::CPUThreadPoolExecutor>(1);
     NimbleIterator::Options options;
     options.prefetchExecutor = folly::getKeepAliveToken(*executor);
     options.maxPrefetchStripes = limit;
+    options.numPrefetchBatches = testData.numPrefetchBatches;
     auto cursor = makeCursor(options);
     cursor->seekToFirst();
     std::promise<void> producerPaused;
@@ -595,7 +619,10 @@ TEST_P(IndexScanCursorTest, boundsPrefetchForAllLimitModes) {
     EXPECT_EQ(cursor->stats().numReadStripes, std::min(limit, 6U));
     EXPECT_EQ(materializer_->numMaterializeCalls(), 0);
     if (limit > 0) {
-      const auto maxBatchStripes = std::max(1U, limit / 2);
+      // A batch reserves its stripes until the consumer takes its last one, so
+      // the producer loads the next batch only then.
+      const auto maxBatchStripes =
+          std::max(1U, limit / testData.numPrefetchBatches);
       materializer_->setOnMaterialize(
           [&, maxBatchStripes](const ProjectedStripe& stripe) {
             if (stripe.selection.stripeIndex >= maxBatchStripes) {
@@ -624,6 +651,37 @@ TEST_P(IndexScanCursorTest, boundsPrefetchForAllLimitModes) {
     cursor->reset();
     EXPECT_EQ(cursor->stats().numReadStripes, 6);
   }
+}
+
+// A prefetch whose batches can hold more stripes than a bounded scan selects
+// loads only the selected stripes, so it never reads a stripe outside the key
+// range of the scan.
+TEST_P(IndexScanCursorTest, prefetchLoadsOnlySelectedStripes) {
+  writeResumeKeyTestData(/*rowsPerBatch=*/4, /*numBatches=*/3);
+  const auto rowType = ROW({{"key", BIGINT()}, {"value", INTEGER()}});
+  for (const uint32_t numPrefetchBatches : {1, 2}) {
+    SCOPED_TRACE(numPrefetchBatches);
+    auto executor = std::make_unique<folly::CPUThreadPoolExecutor>(1);
+    NimbleIterator::Options options;
+    options.prefetchExecutor = folly::getKeepAliveToken(*executor);
+    options.maxPrefetchStripes = 8;
+    options.numPrefetchBatches = numPrefetchBatches;
+    auto cursor = makeCursor(options);
+    cursor->seek(makeRangeLookup(rowType, {"key"}, 5, 7));
+    const auto& stripe = nextStripe(*cursor, 5);
+    EXPECT_EQ(stripe.selection.stripeIndex, 1);
+    EXPECT_EQ(stripe.selection.selectedRowRange(), RowRange(5, 7));
+    cursor->reset();
+    EXPECT_EQ(cursor->stats().numReadStripes, 1);
+  }
+}
+
+TEST_P(IndexScanCursorTest, rejectsZeroPrefetchBatches) {
+  writeResumeKeyTestData(/*rowsPerBatch=*/4, /*numBatches=*/1);
+  NimbleIterator::Options options;
+  options.numPrefetchBatches = 0;
+  NIMBLE_ASSERT_USER_THROW(
+      makeCursor(options), "Prefetch batch count must be positive");
 }
 
 TEST_P(IndexScanCursorTest, retainsLoadedStorageAcrossResetAndReseek) {
@@ -1090,17 +1148,76 @@ TEST_P(IndexScanCursorTest, failsAtAStripeThatFailsToMaterialize) {
         EXPECT_EQ(stripe.selection.stripeIndex, 0);
       }
 
-      // The caller must seek again after a prefetched materialization failure.
+      // The failed stripe stays the next stripe, so without prefetch a retry
+      // materializes it again. A prefetched stripe has left the prefetch queue,
+      // so the caller must seek again, and a retry fails without materializing.
       NIMBLE_ASSERT_THROW(
           nextStripe(*cursor, 4), "injected materialization failure");
-      if (!prefetch) {
-        const auto numMaterializeCalls = materializer_->numMaterializeCalls();
+      const auto numMaterializeCalls = materializer_->numMaterializeCalls();
+      if (prefetch) {
+        NIMBLE_ASSERT_USER_THROW(
+            nextStripe(*cursor, 4),
+            "Reset or seek before reading again after a prefetched stripe fails");
+        EXPECT_EQ(materializer_->numMaterializeCalls(), numMaterializeCalls);
+      } else {
         NIMBLE_ASSERT_THROW(
             nextStripe(*cursor, 4), "injected materialization failure");
         EXPECT_EQ(
             materializer_->numMaterializeCalls(), numMaterializeCalls + 1);
       }
     }
+    cursor->reset();
+  }
+}
+
+// A stripe whose key cursor fails to move on to the next stripe stays the next
+// stripe, so without prefetch a retry materializes it again with a new key
+// cursor. A prefetched stripe has left the prefetch queue, so the scan reads
+// it again after a seek.
+DEBUG_ONLY_TEST_P(IndexScanCursorTest, retriesAStripeWhoseKeySkipFails) {
+  writeResumeKeyTestData(/*rowsPerBatch=*/4, /*numBatches=*/3);
+  const bool wasEnabled = velox::common::testutil::TestValue::enabled();
+  velox::common::testutil::TestValue::enable();
+  auto restoreTestValue = folly::makeGuard([&] {
+    if (!wasEnabled) {
+      velox::common::testutil::TestValue::disable();
+    }
+  });
+  for (const bool prefetch : {false, true}) {
+    SCOPED_TRACE(prefetch);
+    auto executor = std::make_unique<folly::CPUThreadPoolExecutor>(1);
+    NimbleIterator::Options options;
+    if (prefetch) {
+      options.prefetchExecutor = folly::getKeepAliveToken(*executor);
+      options.maxPrefetchStripes = 4;
+    }
+    auto cursor = makeCursor(options);
+    bool failed{false};
+    SCOPED_TESTVALUE_SET(
+        "facebook::nimble::IndexScanCursor::co_nextStripe::beforeKeySkip",
+        std::function<void(detail::IndexScanCursor*)>(
+            [&](detail::IndexScanCursor* /*cursor*/) {
+              if (!failed) {
+                failed = true;
+                NIMBLE_FAIL("injected key skip failure");
+              }
+            }));
+    cursor->seekToFirst();
+    NIMBLE_ASSERT_THROW(nextStripe(*cursor, 0), "injected key skip failure");
+    EXPECT_EQ(cursor->stats().numOutputRows, 0);
+    if (prefetch) {
+      NIMBLE_ASSERT_USER_THROW(
+          nextStripe(*cursor, 0),
+          "Reset or seek before reading again after a prefetched stripe fails");
+      cursor->seekToFirst();
+    }
+    for (const uint32_t row : {0, 4, 8}) {
+      SCOPED_TRACE(row);
+      const auto& stripe = nextStripe(*cursor, row);
+      EXPECT_EQ(stripe.selection.selectedRowRange(), RowRange(row, row + 4));
+    }
+    EXPECT_EQ(cursor->stats().numOutputRows, 12);
+    EXPECT_EQ(materializer_->numMaterializeCalls(), 4);
     cursor->reset();
   }
 }
@@ -1197,6 +1314,12 @@ TEST_P(IndexScanCursorTest, propagatesMaterializationCancellation) {
       ::testing::HasSubstr("coroutine operation cancelled"));
   EXPECT_EQ(cursor->stats().numOutputRows, 0);
   EXPECT_EQ(dataIoStats_->read().count(), 1);
+  EXPECT_EQ(materializer_->numMaterializeCalls(), 1);
+  // The cancelled stripe, the last one, has left the prefetch queue, so a retry
+  // fails at once instead of waiting for it.
+  NIMBLE_ASSERT_USER_THROW(
+      nextStripe(*cursor, 0),
+      "Reset or seek before reading again after a prefetched stripe fails");
   EXPECT_EQ(materializer_->numMaterializeCalls(), 1);
   cursor->seekToFirst();
   const auto& stripe = nextStripe(*cursor, 0);
@@ -1302,6 +1425,11 @@ DEBUG_ONLY_TEST_P(IndexScanCursorTest, fuzzesPrefetchFailures) {
     return fault.load() == point && countdown.fetch_sub(1) == 1;
   };
 
+  // A range seek reads index key chunks through DirectDataInput on the
+  // consumer thread. Load failures are injected only into stripe loads, so the
+  // reads of a seek do not count toward them.
+  const auto consumerThread = std::this_thread::get_id();
+  std::atomic_bool seeking{false};
   const bool wasEnabled = velox::common::testutil::TestValue::enabled();
   velox::common::testutil::TestValue::enable();
   auto restoreTestValue = folly::makeGuard([&] {
@@ -1312,6 +1440,9 @@ DEBUG_ONLY_TEST_P(IndexScanCursorTest, fuzzesPrefetchFailures) {
   SCOPED_TESTVALUE_SET(
       "facebook::nimble::DirectDataInput::allocateBuffer",
       std::function<void(uint64_t*)>([&](uint64_t*) {
+        if (seeking && std::this_thread::get_id() == consumerThread) {
+          return;
+        }
         if (fires(Fault::kLoad)) {
           NIMBLE_FAIL("injected load failure");
         }
@@ -1383,6 +1514,8 @@ DEBUG_ONLY_TEST_P(IndexScanCursorTest, fuzzesPrefetchFailures) {
       }
     });
     const auto seek = [&] {
+      seeking = true;
+      auto seekDone = folly::makeGuard([&] { seeking = false; });
       if (fullScan) {
         cursor->seekToFirst();
       } else {
