@@ -927,6 +927,9 @@ Status parserError(const char* str, size_t len) {
       std::string(str, len));
 }
 
+// Returns the signed offset suffix after removing an optional, case-sensitive
+// UTC, GMT, or UT prefix. Returns an empty view if no leading sign remains;
+// offset syntax and range are not validated.
 std::string_view sparkTimeZoneOffsetSuffix(std::string_view name) {
   for (const std::string_view prefix : {"UTC", "GMT", "UT"}) {
     if (name.substr(0, prefix.size()) == prefix) {
@@ -939,6 +942,10 @@ std::string_view sparkTimeZoneOffsetSuffix(std::string_view name) {
       : std::string_view{};
 }
 
+// Parses a signed Spark timezone offset in milliseconds, with an optional UTC,
+// GMT, or UT prefix. Supports hour, minute, and second precision in compact or
+// colon-separated forms. Returns std::nullopt for malformed input or offsets
+// outside the inclusive [-18:00, +18:00] range.
 std::optional<int64_t> parseSparkTimeZoneOffset(std::string_view name) {
   auto offset = sparkTimeZoneOffsetSuffix(name);
   if (offset.empty()) {
@@ -1003,6 +1010,9 @@ std::optional<int64_t> parseSparkTimeZoneOffset(std::string_view name) {
        seconds * kMillisPerSecond);
 }
 
+// Checks Spark's case-sensitive spelling rules against a resolved timezone.
+// Allows exact names, recognized UTC aliases, and valid Etc/GMT offsets whose
+// original names may have been normalized by the timezone lookup.
 bool hasSparkTimeZoneCase(std::string_view name, const tz::TimeZone& timeZone) {
   if (name == timeZone.name()) {
     return true;
