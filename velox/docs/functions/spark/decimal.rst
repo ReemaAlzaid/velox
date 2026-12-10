@@ -217,12 +217,13 @@ Arithmetic Functions
 
     For a zero divisor or a result outside the calculated decimal precision,
     returns NULL when ``spark.ansi_enabled`` is false and throws an error when
-    it is true. The setting is read when the function is initialized.
+    it is true. A zero divisor produces ``SPARK:REMAINDER_BY_ZERO`` in ANSI mode.
+    The setting is read when the function is initialized.
     ``pmod_deny_precision_loss`` is an alias with identical behavior and result
     type.
 
-    Wide-rescaling results match Spark 4.3.1 and 4.4.0 with SPARK-61050. Earlier
-    Spark versions can throw ``java.lang.ArithmeticException: Division impossible``
+    Wide-rescaling results match Spark versions with SPARK-61050. Spark versions
+    without SPARK-61050 can throw ``java.lang.ArithmeticException: Division impossible``
     when the integral quotient exceeds their ``MathContext`` precision, even
     when ANSI mode is disabled.
 

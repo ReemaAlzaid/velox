@@ -15,7 +15,6 @@
  */
 
 #include "velox/functions/Registerer.h"
-#include "velox/functions/sparksql/SparkQueryConfig.h"
 #include "velox/functions/sparksql/detail/DecimalArithmeticFunctions.h"
 
 namespace facebook::velox::functions::sparksql {
@@ -26,72 +25,6 @@ namespace {
 using namespace detail;
 
 static constexpr const char* kDenyPrecisionLoss = "_deny_precision_loss";
-
-// Computes Spark's decimal positive modulo after aligning operand scales.
-// Correction can exceed the result precision when the dividend has fewer
-// integral digits than the divisor.
-template <typename TExec>
-struct DecimalPmodFunction : DecimalRemainderBase {
-  template <typename A, typename B>
-  void initialize(
-      const std::vector<TypePtr>& inputTypes,
-      const core::QueryConfig& config,
-      const A* /*dividend*/,
-      const B* /*divisor*/) {
-    const auto [dividendPrecision, dividendScale] =
-        getDecimalPrecisionScale(*inputTypes[0]);
-    const auto [divisorPrecision, divisorScale] =
-        getDecimalPrecisionScale(*inputTypes[1]);
-    const auto resultScale = std::max(dividendScale, divisorScale);
-    const auto resultPrecision = std::min(
-                                     dividendPrecision - dividendScale,
-                                     divisorPrecision - divisorScale) +
-        resultScale;
-    initializeBase(dividendScale, divisorScale);
-    resultLimit_ = velox::DecimalUtil::kPowersOfTen[resultPrecision];
-    ansiEnabled_ = SparkQueryConfig{config}.ansiEnabled();
-  }
-
-  template <typename R, typename A, typename B>
-  bool call(R& out, const A& dividend, const B& divisor) {
-    if (UNLIKELY(divisor == 0)) {
-      return error("Division by zero");
-    }
-    const auto result = compute(dividend, divisor);
-    if (UNLIKELY(!result.has_value())) {
-      return error("Decimal overflow in pmod");
-    }
-    out = static_cast<R>(result.value());
-    return true;
-  }
-
- private:
-  bool error(std::string_view errorMessage) const {
-    if (ansiEnabled_) {
-      VELOX_USER_FAIL("{}", errorMessage);
-    }
-    return false;
-  }
-
-  std::optional<int128_t> compute(int128_t dividend, int128_t divisor) const {
-    return applyRemainder(
-        dividend,
-        divisor,
-        [this](
-            auto result, const auto& scaledDivisor) -> std::optional<int128_t> {
-          if (result < 0 && scaledDivisor > 0) {
-            result += scaledDivisor;
-          }
-          if (result <= -resultLimit_ || result >= resultLimit_) {
-            return std::nullopt;
-          }
-          return static_cast<int128_t>(result);
-        });
-  }
-
-  int128_t resultLimit_;
-  bool ansiEnabled_ = false;
-};
 
 template <template <class> typename Func>
 void registerDecimalBinary(

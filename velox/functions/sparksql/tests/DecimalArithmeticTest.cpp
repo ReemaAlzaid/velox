@@ -19,6 +19,7 @@
 #include "velox/common/base/tests/GTestUtils.h"
 #include "velox/core/Expressions.h"
 #include "velox/functions/prestosql/tests/utils/FunctionBaseTest.h"
+#include "velox/functions/sparksql/SparkErrorCodes.h"
 #include "velox/functions/sparksql/SparkQueryConfig.h"
 #include "velox/functions/sparksql/tests/SparkFunctionBaseTest.h"
 
@@ -407,6 +408,29 @@ TEST_F(DecimalArithmeticTest, pmod) {
             evaluate(expression, makeRowVector({dividend, divisor})));
       }
 
+      // Mixed storage widths can also produce results exceeding int64.
+      for (const auto& types :
+           {std::pair{DECIMAL(18, 2), DECIMAL(20, 4)},
+            std::pair{DECIMAL(20, 4), DECIMAL(18, 2)}}) {
+        VectorPtr dividend = types.first->isShortDecimal()
+            ? makeFlatVector<int64_t>(
+                  {-105000000000000000, 105000000000000000}, types.first)
+            : makeNullableLongDecimalVector(
+                  {"-10500000000000000000", "10500000000000000000"},
+                  types.first);
+        VectorPtr divisor = types.second->isShortDecimal()
+            ? makeFlatVector<int64_t>(
+                  {300000000000000000, -300000000000000000}, types.second)
+            : makeNullableLongDecimalVector(
+                  {"30000000000000000000", "-30000000000000000000"},
+                  types.second);
+        assertEqualVectors(
+            makeNullableLongDecimalVector(
+                {"19500000000000000000", "10500000000000000000"},
+                DECIMAL(20, 4)),
+            evaluate(expression, makeRowVector({dividend, divisor})));
+      }
+
       // Align to the larger scale before applying the positive correction.
       assertEqualVectors(
           makeFlatVector<int64_t>({15000, 15000}, DECIMAL(10, 4)),
@@ -441,8 +465,8 @@ TEST_F(DecimalArithmeticTest, pmodWideRescaling) {
       const auto expression = fmt::format("{}(c0, c1)", name);
       // The dividend needs 76 digits after scale alignment. Expected values
       // are unscaled integers: e.g. 2 represents 0.000...002 at scale 38.
-      // These results match SPARK-61050 (Spark 4.3.1 and 4.4.0). Earlier Spark
-      // versions throw ArithmeticException: Division impossible in either ANSI
+      // These results match SPARK-61050. Spark versions without SPARK-61050
+      // throw ArithmeticException: Division impossible in either ANSI
       // mode because the integral quotient exceeds their MathContext precision.
       assertEqualVectors(
           makeNullableLongDecimalVector({"2", "5", "-2"}, DECIMAL(38, 38)),
@@ -507,8 +531,10 @@ TEST_F(DecimalArithmeticTest, pmodErrors) {
       } else {
         VELOX_ASSERT_USER_THROW(
             evaluate(expression, input), "Decimal overflow in pmod");
-        VELOX_ASSERT_USER_THROW(
-            evaluate(expression, divisionByZeroInput), "Division by zero");
+        VELOX_ASSERT_USER_THROW_CODE(
+            evaluate(expression, divisionByZeroInput),
+            spark_error_code::kRemainderByZero,
+            "Division by zero");
       }
       // The correction itself can exceed 128 bits, then the result precision.
       const auto wideInput = makeRowVector(
@@ -554,8 +580,10 @@ TEST_F(DecimalArithmeticTest, pmodCapturesAnsiMode) {
           {{SparkQueryConfig::qualify(SparkQueryConfig::kAnsiEnabled),
             ansiEnabled ? "false" : "true"}});
       if (ansiEnabled) {
-        VELOX_ASSERT_USER_THROW(
-            evaluate(*expression, input), "Division by zero");
+        VELOX_ASSERT_USER_THROW_CODE(
+            evaluate(*expression, input),
+            spark_error_code::kRemainderByZero,
+            "Division by zero");
       } else {
         assertEqualVectors(
             makeNullableFlatVector<int64_t>({std::nullopt}, DECIMAL(1, 0)),
