@@ -529,8 +529,10 @@ TEST_F(DecimalArithmeticTest, pmodErrors) {
             makeNullableFlatVector<int64_t>({std::nullopt}, DECIMAL(1, 0)),
             evaluate(expression, divisionByZeroInput));
       } else {
-        VELOX_ASSERT_USER_THROW(
-            evaluate(expression, input), "Decimal overflow in pmod");
+        VELOX_ASSERT_USER_THROW_CODE(
+            evaluate(expression, input),
+            spark_error_code::kNumericValueOutOfRangeWithSuggestion,
+            "Decimal overflow in pmod");
         VELOX_ASSERT_USER_THROW_CODE(
             evaluate(expression, divisionByZeroInput),
             spark_error_code::kRemainderByZero,
@@ -548,8 +550,10 @@ TEST_F(DecimalArithmeticTest, pmodErrors) {
       if (!ansiEnabled) {
         assertEqualVectors(nullResult, evaluate(expression, wideInput));
       } else {
-        VELOX_ASSERT_USER_THROW(
-            evaluate(expression, wideInput), "Decimal overflow in pmod");
+        VELOX_ASSERT_USER_THROW_CODE(
+            evaluate(expression, wideInput),
+            spark_error_code::kNumericValueOutOfRangeWithSuggestion,
+            "Decimal overflow in pmod");
       }
       // An unselected row must not report its overflow.
       assertEqualVectors(

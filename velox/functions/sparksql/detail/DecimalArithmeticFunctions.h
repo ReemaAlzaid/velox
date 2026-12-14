@@ -28,8 +28,8 @@ namespace facebook::velox::functions::sparksql::detail {
 /// narrowing, and must return the same type for both int128_t and int256_t.
 struct DecimalRemainderBase {
  protected:
-  /// Precomputes factors that align both operands to max(dividendScale,
-  /// divisorScale) without changing their values.
+  // Precomputes factors that align both operands to max(dividendScale,
+  // divisorScale) without changing their values.
   void initializeBase(uint8_t dividendScale, uint8_t divisorScale) {
     const auto resultScale = std::max(dividendScale, divisorScale);
     dividendFactor_ =
@@ -38,9 +38,9 @@ struct DecimalRemainderBase {
         velox::DecimalUtil::kPowersOfTen[resultScale - divisorScale];
   }
 
-  /// Computes the signed remainder of aligned operands and invokes finish
-  /// before narrowing. Uses int256_t if alignment exceeds int128_t. The caller
-  /// must ensure divisor is nonzero.
+  // Computes the signed remainder of aligned operands and invokes finish
+  // before narrowing. Uses int256_t if alignment exceeds int128_t. The caller
+  // must ensure divisor is nonzero.
   template <typename Finish>
   auto applyRemainder(int128_t dividend, int128_t divisor, Finish&& finish)
       const {
@@ -60,14 +60,17 @@ struct DecimalRemainderBase {
   }
 
  private:
-  /// Powers of ten used to align the dividend and divisor to the result scale.
+  // Powers of ten used to align the dividend and divisor to the result scale.
   int128_t dividendFactor_;
   int128_t divisorFactor_;
 };
 
-// Computes Spark's decimal positive modulo after aligning operand scales.
-// Correction can exceed the result precision when the dividend has fewer
-// integral digits than the divisor.
+/// Computes Spark's decimal pmod after aligning operand scales. Adds the
+/// divisor to a negative remainder only when the divisor is positive.
+/// This correction can exceed the result precision when the dividend has
+/// fewer integral digits than the divisor. On a zero divisor or overflow,
+/// call() throws if spark.ansi_enabled was true at initialization and
+/// returns false (NULL) otherwise.
 template <typename TExec>
 struct DecimalPmodFunction : DecimalRemainderBase {
   /// Aligns operand scales, computes the result precision limit, and captures
@@ -104,23 +107,19 @@ struct DecimalPmodFunction : DecimalRemainderBase {
     }
     const auto result = compute(dividend, divisor);
     if (UNLIKELY(!result.has_value())) {
-      return error("Decimal overflow in pmod");
+      if (ansiEnabled_) {
+        SPARK_USER_FAIL(
+            kNumericValueOutOfRangeWithSuggestion, "Decimal overflow in pmod");
+      }
+      return false;
     }
     out = static_cast<R>(result.value());
     return true;
   }
 
  private:
-  /// Reports an arithmetic error according to the captured ANSI setting.
-  bool error(std::string_view errorMessage) const {
-    if (ansiEnabled_) {
-      VELOX_USER_FAIL("{}", errorMessage);
-    }
-    return false;
-  }
-
-  /// Corrects a negative remainder for a positive divisor before narrowing.
-  /// Returns nullopt if the corrected result exceeds its decimal precision.
+  // Corrects a negative remainder for a positive divisor before narrowing.
+  // Returns nullopt if the corrected result exceeds its decimal precision.
   std::optional<int128_t> compute(int128_t dividend, int128_t divisor) const {
     return applyRemainder(
         dividend,
@@ -139,10 +138,10 @@ struct DecimalPmodFunction : DecimalRemainderBase {
         });
   }
 
-  /// Exclusive upper bound of the unscaled result: 10^resultPrecision.
+  // Exclusive upper bound of the unscaled result: 10^resultPrecision.
   int128_t resultLimit_;
 
-  /// ANSI setting captured during initialization.
+  // ANSI setting captured during initialization.
   bool ansiEnabled_ = false;
 };
 

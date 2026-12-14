@@ -215,10 +215,11 @@ Arithmetic Functions
     of ``x``. Returns NULL if either argument is NULL, including a NULL dividend
     with a zero divisor.
 
-    For a zero divisor or a result outside the calculated decimal precision,
-    returns NULL when ``spark.ansi_enabled`` is false and throws an error when
-    it is true. A zero divisor produces ``SPARK:REMAINDER_BY_ZERO`` in ANSI mode.
-    The setting is read when the function is initialized.
+    The function reads ``spark.ansi_enabled`` at initialization. With ANSI mode
+    disabled, it returns NULL for a zero divisor or a result that exceeds the
+    calculated precision. With ANSI mode enabled, a zero divisor raises
+    ``SPARK:REMAINDER_BY_ZERO`` and decimal overflow raises
+    ``SPARK:NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION``.
     ``pmod_deny_precision_loss`` is an alias with identical behavior and result
     type.
 
