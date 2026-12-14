@@ -350,9 +350,8 @@ TEST(DateTimeUtilTest, fromTimestampStringInvalid) {
   // In Spark cast mode, once a date-time separator ('T' or ' ') is consumed,
   // the time component must begin immediately with a digit. A separator
   // followed by a timezone, garbage, whitespace, or end of input is invalid.
-  // This applies to both 'T' and ' ' separators equally. Note: outer
-  // whitespace trimming is the responsibility of CastExpr, not the parser;
-  // at the parser level an untrimmed trailing separator is rejected.
+  // parseSparkTimestamp trims outer whitespace before calling this parser.
+  // Here the raw input still contains the trailing separator.
   for (const auto& invalid :
        {"2015-03-18T",
         "2015-03-18T ",

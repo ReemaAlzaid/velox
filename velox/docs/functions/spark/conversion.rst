@@ -760,7 +760,8 @@ Hour-only values such as ``"1970-01-01T01"`` and values without seconds such as
 ``"1970-01-01 10:20"`` are accepted, with omitted components set to zero.
 A timezone suffix requires seconds: ``"1970-01-01T01Z"`` and
 ``"1970-01-01 10:20Z"`` are invalid. Leap seconds, such as
-``"2016-12-31T23:59:60Z"``, are also invalid.
+``"2016-12-31T23:59:60Z"``, are also invalid. A trailing decimal point after
+the seconds denotes a zero fraction. Multiple spaces may precede the timezone.
 
 Timezone names are case-sensitive, including region IDs, UTC aliases, and
 fixed-offset aliases. For example, ``America/Los_Angeles``, ``US/Pacific``,

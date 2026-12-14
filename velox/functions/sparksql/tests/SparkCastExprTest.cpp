@@ -22,7 +22,7 @@
 #include "velox/functions/prestosql/tests/CastBaseTest.h"
 #include "velox/functions/sparksql/SparkQueryConfig.h"
 #include "velox/functions/sparksql/registration/Register.h"
-#include "velox/functions/sparksql/tests/JsonTestUtil.h"
+#include "velox/functions/sparksql/tests/TimestampParsingTestCases.h"
 #include "velox/parse/TypeResolver.h"
 
 using namespace facebook::velox;
@@ -1882,8 +1882,8 @@ TEST_F(SparkCastExprTest, stringToTimestamp) {
            "2015-03-18TZ",
            "2015-03-18T+08:00",
            // A space separator followed by a non-digit is invalid, matching
-           // Spark's grammar. Outer whitespace is trimmed by CastExpr, so
-           // these inputs reach the parser with the space separator intact.
+           // Spark's grammar. parseSparkTimestamp trims outer whitespace
+           // and preserves the space between the date and the suffix.
            "2015-03-18 Z",
            "2015-03-18 +08:00",
            "2015-03-18 UTC",
@@ -1916,6 +1916,8 @@ TEST_F(SparkCastExprTest, stringToTimestampParsingCompatibility) {
   const auto valid = makeFlatVector<std::string>({
       "1970-01-01T01",
       "1970-01-01 10:20",
+      "1970-01-01T00:00:01.",
+      "1970-01-01T00:00:01   +01:00",
       "1970-01-01T00:00:00 UTC",
       "1970-01-01T00:00:00Z",
       "1970-01-01T00:00:00 GMT",
@@ -1931,6 +1933,8 @@ TEST_F(SparkCastExprTest, stringToTimestampParsingCompatibility) {
   const auto expected = makeFlatVector<Timestamp>({
       Timestamp(3'600, 0),
       Timestamp(37'200, 0),
+      Timestamp(1, 0),
+      Timestamp(-3'599, 0),
       Timestamp(0, 0),
       Timestamp(0, 0),
       Timestamp(0, 0),

@@ -18,6 +18,7 @@
 #include "velox/common/base/tests/GTestUtils.h"
 #include "velox/functions/sparksql/TimestampUtils.h"
 #include "velox/functions/sparksql/tests/JsonTestUtil.h"
+#include "velox/functions/sparksql/tests/TimestampParsingTestCases.h"
 
 using namespace facebook::velox::test;
 
@@ -28,13 +29,6 @@ class FromJsonTest : public SparkFunctionBaseTest {
   void testFromJson(const VectorPtr& input, const VectorPtr& expected) {
     auto expr = createFromJson(expected->type());
     testEncodings(expr, {input}, expected);
-  }
-
-  void setQueryTimeZone(const std::string& timeZone) {
-    queryCtx_->testingOverrideConfigUnsafe({
-        {core::QueryConfig::kSessionTimezone, timeZone},
-        {core::QueryConfig::kAdjustTimestampToTimezone, "true"},
-    });
   }
 
   VectorPtr evaluateFromJson(
@@ -1370,7 +1364,7 @@ TEST_F(FromJsonTest, basicTimestamp) {
 }
 
 TEST_F(FromJsonTest, timestampWithSessionTimeZone) {
-  setQueryTimeZone("America/Los_Angeles");
+  setTimezone("America/Los_Angeles");
   // Strings without an explicit time zone are interpreted in the session time
   // zone (PDT, UTC-07:00 on 2021-07-01). Strings with a time zone and integers
   // are not affected.
@@ -1390,10 +1384,12 @@ TEST_F(FromJsonTest, timestampWithSessionTimeZone) {
 }
 
 TEST_F(FromJsonTest, timestampStringCompatibility) {
-  setQueryTimeZone("UTC");
+  setTimezone("UTC");
   testFromJson(
       makeFlatVector<std::string>(
           {R"({"a":"1970-01-01T01"})",
+           R"({"a":"1970-01-01T00:00:01."})",
+           R"({"a":"1970-01-01T00:00:01   +01:00"})",
            R"({"a":"1970-01-01T01Z"})",
            R"({"a":"T01Z"})",
            R"({"a":"10:20Z"})",
@@ -1407,6 +1403,8 @@ TEST_F(FromJsonTest, timestampStringCompatibility) {
           {"a"},
           {makeNullableFlatVector<Timestamp>(
               {Timestamp(3'600, 0),
+               Timestamp(1, 0),
+               Timestamp(-3'599, 0),
                std::nullopt,
                std::nullopt,
                std::nullopt,
@@ -1427,7 +1425,7 @@ TEST_F(FromJsonTest, timestampStringCompatibility) {
               {std::nullopt, std::nullopt, Timestamp(3'600, 0)},
               TIMESTAMP_UTC())}));
 
-  setQueryTimeZone("America/Los_Angeles");
+  setTimezone("America/Los_Angeles");
   for (const auto& testCase : kTimeOnlyTimestampTestCases) {
     assertTimeOnlyTimestamp(testCase, [&] {
       const auto json = "{\"a\":" + folly::toJson(testCase.input) + "}";
@@ -1441,7 +1439,7 @@ TEST_F(FromJsonTest, timestampStringCompatibility) {
 }
 
 TEST_F(FromJsonTest, timestampTimeOnlyWhitespace) {
-  setQueryTimeZone("America/Los_Angeles");
+  setTimezone("America/Los_Angeles");
   std::vector<std::string> input;
   for (const auto& value : kInvalidTimeOnlyTimestampInputs) {
     input.push_back("{\"a\":" + folly::toJson(value) + "}");
@@ -1453,7 +1451,7 @@ TEST_F(FromJsonTest, timestampTimeOnlyWhitespace) {
 }
 
 TEST_F(FromJsonTest, timestampTimeZoneCaseSensitivity) {
-  setQueryTimeZone("UTC");
+  setTimezone("UTC");
   const std::vector<std::pair<std::string, std::optional<int64_t>>> cases = {
       {"UTC", 0},
       {"utc", std::nullopt},
@@ -1493,7 +1491,7 @@ TEST_F(FromJsonTest, timestampTimeZoneCaseSensitivity) {
 }
 
 TEST_F(FromJsonTest, timestampOffsets) {
-  setQueryTimeZone("America/Los_Angeles");
+  setTimezone("America/Los_Angeles");
   std::vector<std::string> input;
   std::vector<std::optional<Timestamp>> expected;
   for (const auto& testCase : kTimestampOffsetTestCases) {
@@ -1520,7 +1518,7 @@ TEST_F(FromJsonTest, timestampOffsets) {
 }
 
 TEST_F(FromJsonTest, timestampUtcJsonRules) {
-  setQueryTimeZone("America/Los_Angeles");
+  setTimezone("America/Los_Angeles");
   auto expected = makeNullableFlatVector<Timestamp>(
       {Timestamp(1'625'134'830, 0), std::nullopt, std::nullopt, std::nullopt},
       TIMESTAMP_UTC());
@@ -1533,7 +1531,7 @@ TEST_F(FromJsonTest, timestampUtcJsonRules) {
 }
 
 TEST_F(FromJsonTest, timestampInDaylightSavingGap) {
-  setQueryTimeZone("America/Los_Angeles");
+  setTimezone("America/Los_Angeles");
   auto expected = makeNullableFlatVector<Timestamp>(
       {Timestamp(1'615'717'800, 0),
        Timestamp(1'615'717'800, 0),
@@ -1551,8 +1549,7 @@ TEST_F(FromJsonTest, timestampTimeZoneResolution) {
     SCOPED_TRACE(testCase.timeZone);
     for (const auto explicitTimeZone : {false, true}) {
       SCOPED_TRACE(explicitTimeZone);
-      setQueryTimeZone(
-          explicitTimeZone ? "America/New_York" : testCase.timeZone);
+      setTimezone(explicitTimeZone ? "America/New_York" : testCase.timeZone);
       const auto value =
           testCase.input + (explicitTimeZone ? " " + testCase.timeZone : "");
       const auto input =
@@ -1577,7 +1574,7 @@ TEST_F(FromJsonTest, timestampTimeZoneResolution) {
 }
 
 TEST_F(FromJsonTest, timestampGmtFallback) {
-  setQueryTimeZone("America/Los_Angeles");
+  setTimezone("America/Los_Angeles");
   const auto* zone = tz::locateZone("America/Los_Angeles");
   struct TestCase {
     std::string input;

@@ -467,11 +467,11 @@ bool tryParseTimeString(
         ++pos;
       }
 
-      if (pos >= len) {
+      if (pos >= len && parseMode != TimestampParseMode::kSparkCast) {
         return false;
       }
 
-      // We expect microseconds.
+      // Keep up to six fractional digits and consume any remaining digits.
       int32_t mult = 100000;
       for (; pos < len && characterIsDigit(buf[pos]); pos++, mult /= 10) {
         if (mult > 0) {
@@ -1096,7 +1096,10 @@ Expected<ParsedTimestampWithTimeZone> fromTimestampWithTimezoneString(
   const tz::TimeZone* timeZone = nullptr;
   std::optional<int64_t> offset = std::nullopt;
 
-  if (pos < len && parseMode != TimestampParseMode::kIso8601 &&
+  if (parseMode == TimestampParseMode::kSparkCast) {
+    skipSpaces(str, len, pos);
+  } else if (
+      pos < len && parseMode != TimestampParseMode::kIso8601 &&
       characterIsSpace(str[pos])) {
     pos++;
   }

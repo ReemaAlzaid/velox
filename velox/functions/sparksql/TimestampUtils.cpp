@@ -86,10 +86,9 @@ Timestamp fromParsedSparkTimestamp(
 
 void toGMTWithGapCorrection(Timestamp& time, const tz::TimeZone& zone) {
   time = Timestamp(
-      zone.correct_nonexistent_time(std::chrono::seconds(time.getSeconds()))
+      zone.toSysWithGapCorrection(std::chrono::seconds(time.getSeconds()))
           .count(),
       time.getNanos());
-  time.toGMT(zone);
 }
 
 } // namespace facebook::velox::functions::sparksql
