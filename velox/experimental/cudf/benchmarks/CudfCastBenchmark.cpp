@@ -38,6 +38,7 @@
 #include <folly/Benchmark.h>
 #include <folly/init/Init.h>
 
+#include <array>
 #include <bit>
 #include <iostream>
 #include <memory>
@@ -59,18 +60,18 @@ DEFINE_string(
 namespace facebook::velox::cudf_velox {
 namespace {
 
+enum class Engine { kCpu, kGpu };
+constexpr std::array kEngines{Engine::kCpu, Engine::kGpu};
+
 // Values are unscaled decimal integers. nullptr means a NULL result. These
 // exact expectations use Java 17 BigDecimal.valueOf((double) input), then
-// setScale(scale, HALF_UP) and a precision check, as Spark does. Numeric
-// expectations are the explicit differences documented by LegacyCastTest;
-// accepting one never permits another input or another output to differ.
+// setScale(scale, HALF_UP) and a precision check, as Spark does.
 // CPU overrides pin the native Spark implementation's known precision
 // differences (DecimalUtil::rescaleFloatingPoint); they are not a Java
 // reference.
 struct DecimalFixture {
   uint64_t bits;
   const char* exact;
-  const char* numeric;
   const char* cpu{exact};
 };
 
@@ -96,55 +97,43 @@ int128_t parseUnscaled(const char* text) {
 std::vector<DecimalFixture> roundingFixtures(bool real) {
   if (real) {
     return {
-        {0x3fa00000, "125", "125"},
-        {0xbfa00000, "-125", "-125"},
-        {0x3f000000, "50", "50"},
-        {0xbf000000, "-50", "-50"},
-        {0, "0", "0"},
-        {0x80000000, "0", "0"},
-        {1, "0", "0"},
-        {0x7f7fffff, nullptr, nullptr},
-        {0x7f800000, nullptr, nullptr},
-        {0xff800000, nullptr, nullptr},
-        {0x7fc00000, nullptr, nullptr}};
+        {0x3fa00000, "125"},
+        {0xbfa00000, "-125"},
+        {0x3f000000, "50"},
+        {0xbf000000, "-50"},
+        {0, "0"},
+        {0x80000000, "0"},
+        {1, "0"},
+        {0x7f7fffff, nullptr},
+        {0x7f800000, nullptr},
+        {0xff800000, nullptr},
+        {0x7fc00000, nullptr}};
   }
   return {
-      {0x4042966666666666, "3718", "3718"},
-      {0xc042966666666666, "-3718", "-3718"},
-      {0x4029000000000000, "1250", "1250"},
-      {0xc029000000000000, "-1250", "-1250"},
-      {0, "0", "0"},
-      {0x8000000000000000, "0", "0"},
-      {1, "0", "0"},
-      {0x7fefffffffffffff, nullptr, nullptr},
-      {0x7ff0000000000000, nullptr, nullptr},
-      {0xfff0000000000000, nullptr, nullptr},
-      {0x7ff8000000000000, nullptr, nullptr}};
+      {0x4042966666666666, "3718"},
+      {0xc042966666666666, "-3718"},
+      {0x4029000000000000, "1250"},
+      {0xc029000000000000, "-1250"},
+      {0, "0"},
+      {0x8000000000000000, "0"},
+      {1, "0"},
+      {0x7fefffffffffffff, nullptr},
+      {0x7ff0000000000000, nullptr},
+      {0xfff0000000000000, nullptr},
+      {0x7ff8000000000000, nullptr}};
 }
 
 std::vector<DecimalFixture> precisionFixtures(bool real) {
   if (real) {
     return {
-        {0x3dcccccd,
-         "100000001490116120",
-         "100000001490116119",
-         "100000000000000000"},
-        {0xbdcccccd,
-         "-100000001490116120",
-         "-100000001490116119",
-         "-100000000000000000"}};
+        {0x3dcccccd, "100000001490116120", "100000000000000000"},
+        {0xbdcccccd, "-100000001490116120", "-100000000000000000"}};
   }
   return {
-      {0x3fb999999999999a, "100000000000000000", "100000000000000012"},
-      {0xbfb999999999999a, "-100000000000000000", "-100000000000000012"},
-      {0x3fb99999a0000000,
-       "100000001490116120",
-       "100000001490116126",
-       "100000001490116000"},
-      {0xbfb99999a0000000,
-       "-100000001490116120",
-       "-100000001490116126",
-       "-100000001490116000"}};
+      {0x3fb999999999999a, "100000000000000000"},
+      {0xbfb999999999999a, "-100000000000000000"},
+      {0x3fb99999a0000000, "100000001490116120", "100000001490116000"},
+      {0xbfb99999a0000000, "-100000001490116120", "-100000001490116000"}};
 }
 
 std::vector<CastCase> castCases() {
@@ -188,37 +177,32 @@ std::vector<CastCase> castCases() {
       {"double_precision_overflow",
        DOUBLE(),
        DECIMAL(38, 0),
-       {{0x47d2ced32a16a1b1,
-         nullptr,
-         "99999999999999990000000000000000000000",
-         "99999999999999997748809823456034029568"},
+       {{0x47d2ced32a16a1b1, nullptr, "99999999999999997748809823456034029568"},
         {0xc7d2ced32a16a1b1,
          nullptr,
-         "-99999999999999990000000000000000000000",
          "-99999999999999997748809823456034029568"}}});
   cases.push_back(
       {"double_rounding_difference",
        DOUBLE(),
        DECIMAL(15, 4),
-       {{0xc235b5bae25aebd0, "-932432369549211", "-932432369549212"}}});
+       {{0xc235b5bae25aebd0, "-932432369549211"}}});
   cases.push_back(
       {"double_extra_rounding_digit",
        DOUBLE(),
        DECIMAL(38, 3),
        {{0xc70a36e2eb1c432c,
          "-17014118346046922000000000000000000000",
-         "-17014118346046921000000000000000000000",
          "-17014118346046921682671809215856640000"}}});
   cases.push_back(
       {"double_short_precision_overflow",
        DOUBLE(),
        DECIMAL(1, 0),
-       {{0x4022fae147ae147b, "9", "9"},
-        {0xc022fae147ae147b, "-9", "-9"},
-        {0x4023fae147ae147b, nullptr, nullptr},
-        {0xc023fae147ae147b, nullptr, nullptr},
-        {0x4024000000000000, nullptr, nullptr},
-        {0xc024000000000000, nullptr, nullptr}}});
+       {{0x4022fae147ae147b, "9"},
+        {0xc022fae147ae147b, "-9"},
+        {0x4023fae147ae147b, nullptr},
+        {0xc023fae147ae147b, nullptr},
+        {0x4024000000000000, nullptr},
+        {0xc024000000000000, nullptr}}});
   return cases;
 }
 
@@ -295,26 +279,18 @@ class CastBenchmark {
     evalCtx_ =
         std::make_unique<exec::EvalCtx>(&execCtx_, cpu_.get(), input_.get());
     VELOX_CHECK(canExprRunOnGpu(expr, queryCtx_.get(), pool_.get()));
-    const core::QueryConfig configs[]{
-        core::QueryConfig{{}},
-        core::QueryConfig{
-            {{CudfConfig::kCudfNumericFloatToDecimalEnabled, "true"}}}};
-    for (int mode = 0; mode < 2; ++mode) {
-      gpu_[mode] = createCudfExpression(
-          expr, input_->rowType(), pool_.get(), configs[mode]);
-      // Direct FunctionExpression selects the production registered CUDA cast;
-      // the benchmark must never silently become a CPU expression evaluator.
-      VELOX_CHECK(std::dynamic_pointer_cast<FunctionExpression>(gpu_[mode]));
-    }
+    gpu_ = createCudfExpression(
+        expr, input_->rowType(), pool_.get(), queryCtx_->queryConfig());
+    // Direct FunctionExpression selects the production registered CUDA cast;
+    // the benchmark must never silently become a CPU expression evaluator.
+    VELOX_CHECK(std::dynamic_pointer_cast<FunctionExpression>(gpu_));
     deviceInput_ = with_arrow::toCudfTable(input_, pool_.get(), stream_, mr_);
     views_ = tableViewToColumnViews(deviceInput_->view());
     stream_.sync();
   }
 
   ~CastBenchmark() {
-    for (auto& expression : gpu_) {
-      expression->close();
-    }
+    gpu_->close();
   }
 
   const std::string& name() const {
@@ -326,62 +302,31 @@ class CastBenchmark {
     cpu_->eval(rows_, *evalCtx_, cpuResults);
     BaseVector::flattenVector(cpuResults[0]);
     auto expected = cpuResults[0];
-    auto numericExpected = expected;
     if (spec_.randomCents) {
       expected = expectedCents();
-      numericExpected = expected;
       differences(expected, cpuResults[0], true, "cpu_expected");
     } else if (!spec_.fixtures.empty()) {
-      expected = expectedFixtures(0);
-      numericExpected = expectedFixtures(1);
-      differences(expectedFixtures(2), cpuResults[0], true, "cpu_expected");
+      expected = expectedFixtures(Engine::kGpu);
+      differences(
+          expectedFixtures(Engine::kCpu), cpuResults[0], true, "cpu_expected");
     }
     const auto cpuDiff = differences(expected, cpuResults[0], false, "cpu");
-    for (int mode = 0; mode < 2; ++mode) {
-      auto result = gpu_[mode]->eval(views_, stream_, mr_);
-      VELOX_CHECK(
-          asView(result).type() == veloxToCudfDataType(spec_.target),
-          "{} has an unexpected GPU storage type or scale",
-          name_);
-      const auto outputType = ROW({"c0"}, {spec_.target});
-      auto output = with_arrow::toVeloxColumn(
-          cudf::table_view({asView(result)}),
-          pool_.get(),
-          outputType,
-          "",
-          stream_,
-          mr_);
-      stream_.sync();
-      // cuDF preserves decimal storage and scale, but its Arrow export uses
-      // the storage type's maximum precision. Restore the expression's
-      // declared precision after checking the physical GPU type above.
-      output->setType(outputType);
-      differences(
-          mode ? numericExpected : expected,
-          output->childAt(0),
-          true,
-          mode ? "numeric" : "exact");
-    }
-    const auto numericDiff =
-        differences(expected, numericExpected, false, "numeric_documented");
+    validateGpu(expected);
     std::cout << fmt::format(
         "VALIDATED\t{}\trows={}\tcpu_value_differences={}\tcpu_validity_differences={}"
-        "\tnumeric_value_differences={}\tnumeric_validity_differences={}"
-        "\texact_unexpected=0\tnumeric_unexpected=0\tevaluator=FunctionExpression\n",
+        "\texact_unexpected=0\tevaluator=FunctionExpression\n",
         name_,
         input_->size(),
         cpuDiff.first,
-        cpuDiff.second,
-        numericDiff.first,
-        numericDiff.second);
-    for (int mode = 0; mode < 3; ++mode) {
-      run(mode, FLAGS_cast_warmups);
+        cpuDiff.second);
+    for (const auto engine : kEngines) {
+      run(engine, FLAGS_cast_warmups);
     }
   }
 
-  unsigned run(int mode, int iterations) {
+  unsigned run(Engine engine, int iterations) {
     folly::BenchmarkSuspender suspender;
-    if (mode == 0) {
+    if (engine == Engine::kCpu) {
       std::vector<VectorPtr> results(1);
       for (int i = 0; i < iterations; ++i) {
         suspender.dismiss();
@@ -397,7 +342,7 @@ class CastBenchmark {
       for (int i = 0; i < iterations; ++i) {
         {
           suspender.dismiss();
-          auto result = gpu_[mode - 1]->eval(views_, stream_, mr_);
+          auto result = gpu_->eval(views_, stream_, mr_);
           // Wait for evaluation to finish before stopping the timer.
           stream_.sync();
           suspender.rehire();
@@ -411,6 +356,28 @@ class CastBenchmark {
   }
 
  private:
+  void validateGpu(const VectorPtr& expected) {
+    auto result = gpu_->eval(views_, stream_, mr_);
+    VELOX_CHECK(
+        asView(result).type() == veloxToCudfDataType(spec_.target),
+        "{} has an unexpected GPU storage type or scale",
+        name_);
+    const auto outputType = ROW({"c0"}, {spec_.target});
+    auto output = with_arrow::toVeloxColumn(
+        cudf::table_view({asView(result)}),
+        pool_.get(),
+        outputType,
+        "",
+        stream_,
+        mr_);
+    stream_.sync();
+    // cuDF preserves decimal storage and scale, but its Arrow export uses
+    // the storage type's maximum precision. Restore the expression's
+    // declared precision after checking the physical GPU type above.
+    output->setType(outputType);
+    differences(expected, output->childAt(0), true, "exact");
+  }
+
   uint64_t inputBits(vector_size_t row) const {
     const auto& input = input_->childAt(0);
     if (spec_.source->isReal()) {
@@ -440,11 +407,11 @@ class CastBenchmark {
     return result;
   }
 
-  VectorPtr expectedFixtures(int mode) const {
+  VectorPtr expectedFixtures(Engine engine) const {
     auto result = BaseVector::create(spec_.target, input_->size(), pool_.get());
     for (vector_size_t row = 0; row < input_->size(); ++row) {
       const auto& f = fixture(row);
-      const char* value = mode == 0 ? f.exact : mode == 1 ? f.numeric : f.cpu;
+      const char* value = engine == Engine::kGpu ? f.exact : f.cpu;
       if (!value || input_->childAt(0)->isNullAt(row)) {
         result->setNull(row, true);
       } else if (spec_.target->isShortDecimal()) {
@@ -528,7 +495,7 @@ class CastBenchmark {
   std::vector<int64_t> cents_;
   std::unique_ptr<exec::ExprSet> cpu_;
   std::unique_ptr<exec::EvalCtx> evalCtx_;
-  CudfExpressionPtr gpu_[2];
+  CudfExpressionPtr gpu_;
   std::unique_ptr<cudf::table> deviceInput_;
   std::vector<cudf::column_view> views_;
 };
@@ -568,14 +535,14 @@ void runBenchmarks() {
         }
         auto benchmark = std::make_shared<CastBenchmark>(spec, size, nulls);
         benchmark->validate();
-        for (int mode = 0; mode < 3; ++mode) {
-          static constexpr const char* names[]{
-              "cpu_spark", "gpu_exact", "gpu_numeric"};
+        for (const auto engine : kEngines) {
+          const auto suffix =
+              engine == Engine::kCpu ? "/cpu_spark" : "/gpu_exact";
           folly::addBenchmark(
               __FILE__,
-              benchmark->name() + "/" + names[mode],
-              [benchmark = benchmark.get(), mode]() -> unsigned {
-                return benchmark->run(mode, FLAGS_cast_iterations);
+              benchmark->name() + suffix,
+              [benchmark = benchmark.get(), engine]() -> unsigned {
+                return benchmark->run(engine, FLAGS_cast_iterations);
               });
         }
         benchmarks.push_back(std::move(benchmark));
@@ -584,8 +551,9 @@ void runBenchmarks() {
   }
   VELOX_CHECK(!benchmarks.empty(), "No cases match cast_case_filter");
   std::cout << fmt::format(
-      "VALIDATION COMPLETE cases={} engines=3 warmups={} iterations={}\n",
+      "VALIDATION COMPLETE cases={} engines={} warmups={} iterations={}\n",
       benchmarks.size(),
+      kEngines.size(),
       FLAGS_cast_warmups,
       FLAGS_cast_iterations);
   if (!FLAGS_cast_validate_only) {

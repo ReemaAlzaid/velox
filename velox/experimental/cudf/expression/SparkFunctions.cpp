@@ -66,12 +66,12 @@ void registerSparkFunctions(const std::string& prefix) {
   setPrestoCastEnabled(false);
 
   registerCudfFunction(
-      prefix + "spark_legacy_cast",
+      "spark_legacy_cast",
       [](const std::string&,
          const core::TypedExprPtr& expr,
          memory::MemoryPool*,
-         const core::QueryConfig& config) {
-        return std::make_shared<sparksql::LegacyCastFunction>(expr, config);
+         const core::QueryConfig&) {
+        return std::make_shared<sparksql::LegacyCastFunction>(expr);
       },
       {},
       /*overwrite=*/true,

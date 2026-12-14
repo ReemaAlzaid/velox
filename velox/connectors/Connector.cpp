@@ -46,8 +46,7 @@ std::unique_ptr<ConnectorQueryCtx> ConnectorQueryCtx::Builder::build() {
       adjustTimestampToTimezone_,
       std::move(cancellationToken_),
       std::move(tokenProvider_),
-      std::move(customPools_),
-      queryConfig_));
+      std::move(customPools_)));
 }
 
 ConnectorQueryCtx::ConnectorQueryCtx(
@@ -66,12 +65,10 @@ ConnectorQueryCtx::ConnectorQueryCtx(
     bool adjustTimestampToTimezone,
     folly::CancellationToken cancellationToken,
     std::shared_ptr<filesystems::TokenProvider> tokenProvider,
-    std::unordered_map<std::string, memory::MemoryPool*> customPools,
-    const core::QueryConfig* queryConfig)
+    std::unordered_map<std::string, memory::MemoryPool*> customPools)
     : operatorPool_(operatorPool),
       connectorPool_(connectorPool),
       sessionProperties_(sessionProperties),
-      queryConfig_(queryConfig),
       spillConfig_(spillConfig),
       prefixSortConfig_(prefixSortConfig),
       expressionEvaluator_(std::move(expressionEvaluator)),

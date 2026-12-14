@@ -230,8 +230,8 @@ std::shared_ptr<CudfExpression> createCudfExpression(
 
 /// Plan-time GPU eligibility for a top-level operator expression, as invoked by
 /// the OperatorAdapters and the aggregation validators. First rejects foldable
-/// Spark floating-point casts to integral or decimal types, whose CPU folding
-/// can differ from Spark's rounding or saturation. Then optimizes the
+/// Spark floating-point casts to DECIMAL because CPU folding can round
+/// differently from Spark. Then optimizes the
 /// expression (constant folding and rewrites) with `pool` so the check sees the
 /// same form the operator compiles at runtime; e.g. cast(<literal> as DECIMAL)
 /// folds to a plain decimal constant that the structural check accepts, rather
@@ -262,12 +262,12 @@ bool canJoinFilterRunOnGpu(
     core::QueryCtx* queryCtx,
     memory::MemoryPool* pool);
 
-/// Returns true if 'expr' contains a Spark floating-point cast to an integral
-/// or decimal type with a constant or foldable input. Call before optimizing
-/// the complete expression, since CPU folding erases the cast and can produce
-/// a different result from Spark. With no query context or pool, detects only
-/// inputs that are already constants.
-bool containsConstantFloatingNumericCast(
+/// Returns true if 'expr' contains a Spark floating-point cast to DECIMAL
+/// with a constant or foldable input. Check the original expression because
+/// CPU folding can erase the cast and produce a different result from Spark.
+/// With no query context or pool, detects only inputs that are already
+/// constants.
+bool containsConstantFloatingDecimalCast(
     const core::TypedExprPtr& expr,
     core::QueryCtx* queryCtx,
     memory::MemoryPool* pool);

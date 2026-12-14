@@ -84,7 +84,6 @@ OperatorCtx::createConnectorQueryCtx(
           .connectorPool(connectorPool)
           .sessionProperties(
               task->queryCtx()->connectorSessionProperties(connectorId))
-          .queryConfig(&driverCtx_->queryConfig())
           .spillConfig(spillConfig)
           .prefixSortConfig(driverCtx_->prefixSortConfig())
           .expressionEvaluator(

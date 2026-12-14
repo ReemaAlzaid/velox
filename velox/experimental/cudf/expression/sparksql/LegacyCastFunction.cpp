@@ -14,12 +14,11 @@
  * limitations under the License.
  */
 
-#include "velox/experimental/cudf/CudfConfig.h"
 #include "velox/experimental/cudf/exec/VeloxCudfInterop.h"
 #include "velox/experimental/cudf/expression/sparksql/LegacyCastFunction.h"
 #include "velox/experimental/cudf/expression/sparksql/LegacyCastKernel.h"
 
-#include "velox/core/QueryConfig.h"
+#include "velox/core/Expressions.h"
 
 #include <cudf/unary.hpp>
 
@@ -71,24 +70,17 @@ bool LegacyCastFunction::canEvaluate(const core::TypedExprPtr& expr) {
       veloxToCudfDataType(source), veloxToCudfDataType(target));
 }
 
-LegacyCastFunction::LegacyCastFunction(
-    const core::TypedExprPtr& expr,
-    const core::QueryConfig& config)
-    : targetType_(veloxToCudfDataType(expr->type())),
-      targetPrecision_(
-          expr->type()->isDecimal()
-              ? getDecimalPrecisionScale(*expr->type()).first
-              : 0),
-      needsSparkKernel_(
-          expr->type()->isDecimal() ||
-          (isFloatingPoint(expr->inputs()[0]->type()) &&
-           (expr->type()->isTinyint() || expr->type()->isSmallint() ||
-            expr->type()->isInteger() || expr->type()->isBigint()))),
-      numericFloatToDecimalEnabled_(config.get<bool>(
-          CudfConfig::kCudfNumericFloatToDecimalEnabled,
-          false)) {
+LegacyCastFunction::LegacyCastFunction(const core::TypedExprPtr& expr) {
   VELOX_CHECK(
       canEvaluate(expr), "Unsupported Spark legacy cast: {}", expr->toString());
+  const auto& target = expr->type();
+  targetType_ = veloxToCudfDataType(target);
+  targetPrecision_ =
+      target->isDecimal() ? getDecimalPrecisionScale(*target).first : 0;
+  needsSparkKernel_ = target->isDecimal() ||
+      (isFloatingPoint(expr->inputs()[0]->type()) &&
+       (target->isTinyint() || target->isSmallint() || target->isInteger() ||
+        target->isBigint()));
 }
 
 ColumnOrView LegacyCastFunction::eval(
@@ -98,13 +90,7 @@ ColumnOrView LegacyCastFunction::eval(
   VELOX_CHECK_EQ(inputColumns.size(), 1);
   const auto input = asView(inputColumns[0]);
   if (needsSparkKernel_) {
-    return legacyCastNumeric(
-        input,
-        targetType_,
-        targetPrecision_,
-        stream,
-        mr,
-        numericFloatToDecimalEnabled_);
+    return legacyCastNumeric(input, targetType_, targetPrecision_, stream, mr);
   }
   return cudf::cast(input, targetType_, stream, mr);
 }

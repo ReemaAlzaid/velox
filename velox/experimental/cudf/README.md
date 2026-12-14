@@ -57,40 +57,18 @@ complex-type, DECIMAL-to-non-DECIMAL, and `spark_ansi_cast` conversions are not
 supported by this path. Unsupported casts use the CPU only when fallback is
 enabled; otherwise GPU validation rejects them.
 
-Floating-point-to-decimal casts follow Spark 3.5 on Java 17 by default, including
-HALF_UP rounding and NULL on precision overflow. This path uses the decimal
-representation from Java 8/11/17; newer Java rendering rules are not implemented.
-It uses a fast path when the result is unambiguous and an exact fallback for
-other values.
+Floating-point-to-decimal casts follow Spark 3.5 on Java 17. They use HALF_UP
+rounding and return NULL for nonfinite inputs or precision overflow. The GPU
+uses a fast path when rounding is unambiguous. Otherwise it reconstructs the
+Java 8/11/17 decimal representation. Newer Java rendering rules are unsupported.
 
-The optional `cudf.numeric_float_to_decimal_enabled` mode converts REAL/DOUBLE
-values directly, without reconstructing their Java decimal representation.
-It can produce different values or NULL results. For example,
-REAL `0.1f` cast to `DECIMAL(18,18)` becomes `0.100000001490116119` instead of
-`0.100000001490116120`, and DOUBLE `1e38` cast to `DECIMAL(38,0)` produces a
-value where Spark returns NULL. Differences can exceed one unit in the last
-decimal place and can change filters, joins, or aggregates. Input NULLs remain
-NULL, and nonfinite inputs return NULL in both modes.
-
-Numeric mode is experimental and disabled by default for each query. To enable
-it, pass `cudf.numeric_float_to_decimal_enabled=true` in that query's
-`core::QueryConfig` before creating expressions. Integrations must forward this
-setting in the per-query configuration. Each cast function captures its query's
-setting at construction, so other queries and existing expressions are unaffected.
-
-Floating-point-to-decimal and floating-point-to-integer casts of foldable
-constant expressions are rejected during GPU validation, including in scan
-remaining filters, because the CPU optimizer can fold them with different
-rounding or overflow results. Validation checks the original expression before
-folding can hide the cast. Columns that use constant encoding are supported.
-
-CPU floating-to-decimal conversion still keeps only seven significant digits
-for REAL and fifteen for DOUBLE before final rounding. CPU fallback can therefore
-change column results as well as folded constants; see the
-[CPU parity tracking discussion](https://github.com/velox-foundation/velox/pull/19623#discussion_r4554459405).
-Saturation at rounded integer limits was fixed in
-[PR #20144](https://github.com/velox-foundation/velox/pull/20144).
-The constant numeric-cast guard remains conservative pending the agreed follow-up.
+[CPU rounding can differ from Spark](https://github.com/velox-foundation/velox/issues/21156).
+For example, casting DOUBLE `1.2344499999999998` to `DECIMAL(15,4)` produces
+`1.2345` on the CPU and `1.2344` on the GPU. This can affect column results
+when execution falls back to the CPU. GPU validation rejects foldable REAL
+and DOUBLE casts to DECIMAL in projections, filters, joins, and scan filters
+before CPU constant folding can hide the cast. Constant-encoded columns and
+folded floating-point casts to integers remain eligible.
 
 The six `decimal_*` comparison functions support NULLs and operands with
 different scales. Decimal comparisons, including the generic comparison

@@ -33,6 +33,7 @@
 #include <bit>
 #include <iterator>
 #include <limits>
+#include <tuple>
 
 namespace facebook::velox::cudf_velox {
 namespace {
@@ -79,6 +80,24 @@ class LegacyCastTest : public CudfFunctionBaseTest {
     ASSERT_TRUE(canExprRunOnGpu(expr, execCtx_.queryCtx(), pool_.get()));
     velox::test::assertEqualVectors(
         expected, evaluate(expr, makeRowVector({input})));
+  }
+
+  template <typename T>
+  void assertIntegralCasts(
+      std::vector<std::tuple<T, int8_t, int16_t, int32_t, int64_t>> rows) {
+    // Check null propagation alongside each set of narrowing cases.
+    const auto nullRow = static_cast<vector_size_t>(rows.size());
+    rows.emplace_back();
+    auto input = makeFlatVector<T, 0>(rows);
+    input->setNull(nullRow, true);
+    for (const auto& expected : std::vector<VectorPtr>{
+             makeFlatVector<int8_t, 1>(rows),
+             makeFlatVector<int16_t, 2>(rows),
+             makeFlatVector<int32_t, 3>(rows),
+             makeFlatVector<int64_t, 4>(rows)}) {
+      expected->setNull(nullRow, true);
+      assertCastEquals(input, expected);
+    }
   }
 
   template <typename T, typename Bits, size_t Size>
@@ -131,184 +150,44 @@ TEST_F(LegacyCastTest, integralToFloatingPoint) {
 }
 
 TEST_F(LegacyCastTest, floatingPointToIntegral) {
-  VectorPtr input = makeNullableFlatVector<double>(
-      {0.0,
-       -0.0,
-       1.9,
-       -1.9,
-       127.0,
-       128.0,
-       -129.0,
-       32'768.0,
-       2'147'483'647.0,
-       2'147'483'648.0,
-       -2'147'483'649.0,
-       9'223'372'036'854'775'808.0,
-       -9'223'372'036'854'775'808.0,
-       std::numeric_limits<double>::infinity(),
-       -std::numeric_limits<double>::infinity(),
-       std::numeric_limits<double>::quiet_NaN(),
-       std::nullopt});
   // Expected values follow Spark's Java numeric narrowing, including values
   // equal to the floating-point representation of the integral upper bound.
-  for (const auto& expected : std::vector<VectorPtr>{
-           makeNullableFlatVector<int8_t>(
-               {0,
-                0,
-                1,
-                -1,
-                127,
-                -128,
-                127,
-                0,
-                -1,
-                -1,
-                0,
-                -1,
-                0,
-                -1,
-                0,
-                0,
-                std::nullopt}),
-           makeNullableFlatVector<int16_t>(
-               {0,
-                0,
-                1,
-                -1,
-                127,
-                128,
-                -129,
-                -32768,
-                -1,
-                -1,
-                0,
-                -1,
-                0,
-                -1,
-                0,
-                0,
-                std::nullopt}),
-           makeNullableFlatVector<int32_t>(
-               {0,
-                0,
-                1,
-                -1,
-                127,
-                128,
-                -129,
-                32768,
-                INT32_MAX,
-                INT32_MAX,
-                INT32_MIN,
-                INT32_MAX,
-                INT32_MIN,
-                INT32_MAX,
-                INT32_MIN,
-                0,
-                std::nullopt}),
-           makeNullableFlatVector<int64_t>(
-               {0,
-                0,
-                1,
-                -1,
-                127,
-                128,
-                -129,
-                32768,
-                2'147'483'647,
-                2'147'483'648,
-                -2'147'483'649,
-                INT64_MAX,
-                INT64_MIN,
-                INT64_MAX,
-                INT64_MIN,
-                0,
-                std::nullopt})}) {
-    assertCastEquals(input, expected);
-  }
-  input = makeNullableFlatVector<float>(
-      {0,
-       -0.0F,
-       1.9F,
-       -1.9F,
-       129.0F,
-       -129.0F,
-       32'768.0F,
-       2'147'483'648.0F,
-       -2'147'483'648.0F,
-       1e30F,
-       -1e30F,
-       std::numeric_limits<float>::infinity(),
-       -std::numeric_limits<float>::infinity(),
-       std::numeric_limits<float>::quiet_NaN(),
-       std::nullopt});
-  for (const auto& expected : std::vector<VectorPtr>{
-           makeNullableFlatVector<int8_t>(
-               {0,
-                0,
-                1,
-                -1,
-                -127,
-                127,
-                0,
-                -1,
-                0,
-                -1,
-                0,
-                -1,
-                0,
-                0,
-                std::nullopt}),
-           makeNullableFlatVector<int16_t>(
-               {0,
-                0,
-                1,
-                -1,
-                129,
-                -129,
-                -32768,
-                -1,
-                0,
-                -1,
-                0,
-                -1,
-                0,
-                0,
-                std::nullopt}),
-           makeNullableFlatVector<int32_t>(
-               {0,
-                0,
-                1,
-                -1,
-                129,
-                -129,
-                32768,
-                INT32_MAX,
-                INT32_MIN,
-                INT32_MAX,
-                INT32_MIN,
-                INT32_MAX,
-                INT32_MIN,
-                0,
-                std::nullopt}),
-           makeNullableFlatVector<int64_t>(
-               {0,
-                0,
-                1,
-                -1,
-                129,
-                -129,
-                32768,
-                2'147'483'648,
-                -2'147'483'648,
-                INT64_MAX,
-                INT64_MIN,
-                INT64_MAX,
-                INT64_MIN,
-                0,
-                std::nullopt})}) {
-    assertCastEquals(input, expected);
-  }
+  assertIntegralCasts<double>({
+      // Input, TINYINT, SMALLINT, INTEGER, BIGINT.
+      {0.0, 0, 0, 0, 0},
+      {-0.0, 0, 0, 0, 0},
+      {1.9, 1, 1, 1, 1},
+      {-1.9, -1, -1, -1, -1},
+      {127.0, 127, 127, 127, 127},
+      {128.0, -128, 128, 128, 128},
+      {-129.0, 127, -129, -129, -129},
+      {32'768.0, 0, INT16_MIN, 32'768, 32'768},
+      {2'147'483'647.0, -1, -1, INT32_MAX, INT32_MAX},
+      {2'147'483'648.0, -1, -1, INT32_MAX, 2'147'483'648},
+      {-2'147'483'649.0, 0, 0, INT32_MIN, -2'147'483'649},
+      {9'223'372'036'854'775'808.0, -1, -1, INT32_MAX, INT64_MAX},
+      {-9'223'372'036'854'775'808.0, 0, 0, INT32_MIN, INT64_MIN},
+      {std::numeric_limits<double>::infinity(), -1, -1, INT32_MAX, INT64_MAX},
+      {-std::numeric_limits<double>::infinity(), 0, 0, INT32_MIN, INT64_MIN},
+      {std::numeric_limits<double>::quiet_NaN(), 0, 0, 0, 0},
+  });
+  assertIntegralCasts<float>({
+      // Input, TINYINT, SMALLINT, INTEGER, BIGINT.
+      {0.0F, 0, 0, 0, 0},
+      {-0.0F, 0, 0, 0, 0},
+      {1.9F, 1, 1, 1, 1},
+      {-1.9F, -1, -1, -1, -1},
+      {129.0F, -127, 129, 129, 129},
+      {-129.0F, 127, -129, -129, -129},
+      {32'768.0F, 0, INT16_MIN, 32'768, 32'768},
+      {2'147'483'648.0F, -1, -1, INT32_MAX, 2'147'483'648},
+      {-2'147'483'648.0F, 0, 0, INT32_MIN, INT32_MIN},
+      {1e30F, -1, -1, INT32_MAX, INT64_MAX},
+      {-1e30F, 0, 0, INT32_MIN, INT64_MIN},
+      {std::numeric_limits<float>::infinity(), -1, -1, INT32_MAX, INT64_MAX},
+      {-std::numeric_limits<float>::infinity(), 0, 0, INT32_MIN, INT64_MIN},
+      {std::numeric_limits<float>::quiet_NaN(), 0, 0, 0, 0},
+  });
 }
 
 TEST_F(LegacyCastTest, plainNumericCasts) {
@@ -517,8 +396,6 @@ TEST_F(LegacyCastTest, floatingPointToDecimal) {
 }
 
 TEST_F(LegacyCastTest, floatingPointToDecimalJava17Corpus) {
-  queryCtx_->testingOverrideConfigUnsafe(
-      {{CudfConfig::kCudfNumericFloatToDecimalEnabled, "false"}});
   assertJava17Corpus<double>(java17_cast::kDoubleCases);
   assertJava17Corpus<float>(java17_cast::kRealCases);
 }
@@ -555,229 +432,21 @@ TEST_F(LegacyCastTest, floatingPointToDecimalFastPathBoundaries) {
 
   assertCastEquals(
       makeFlatVector<double>(
-          {std::bit_cast<double>(0x47d2ced32a16a1b0ULL), 1e38}),
+          {std::bit_cast<double>(0x47d2ced32a16a1b0ULL), 1e38, -1e38}),
       makeNullableFlatVector<int128_t>(
           {DecimalUtil::kPowersOfTen[38] - 2 * DecimalUtil::kPowersOfTen[22],
+           std::nullopt,
            std::nullopt},
           DECIMAL(38, 0)));
-}
-
-TEST_F(LegacyCastTest, numericFloatingPointToDecimalCommonValues) {
-  queryCtx_->testingOverrideConfigUnsafe(
-      {{CudfConfig::kCudfNumericFloatToDecimalEnabled, "true"}});
 
   assertCastEquals(
-      makeNullableFlatVector<double>(
-          {37.175, -37.175, 12.5, -12.5, 0.0, -0.0, std::nullopt}),
+      makeNullableFlatVector<float>({0.1F, -0.1F, std::nullopt}),
       makeNullableFlatVector<int64_t>(
-          {3'718, -3'718, 1'250, -1'250, 0, 0, std::nullopt}, DECIMAL(15, 2)));
-  assertCastEquals(
-      makeNullableFlatVector<float>(
-          {1.25F, -1.25F, 0.5F, -0.5F, 0.0F, -0.0F, std::nullopt}),
-      makeNullableFlatVector<int64_t>(
-          {125, -125, 50, -50, 0, 0, std::nullopt}, DECIMAL(15, 2)));
-  assertCastMatchesCpu(
-      makeNullableFlatVector<int64_t>({123, -123, std::nullopt}),
-      DECIMAL(15, 2));
-  assertCastMatchesCpu(
-      makeNullableFlatVector<double>({12.75, -12.75, std::nullopt}), BIGINT());
-}
-
-TEST_F(LegacyCastTest, numericModeIsQueryScopedAndCaptured) {
-  auto numericQuery = core::QueryCtx::create();
-  numericQuery->testingOverrideConfigUnsafe(
-      {{CudfConfig::kCudfNumericFloatToDecimalEnabled, "true"}});
-  const auto target = DECIMAL(18, 18);
-  const auto expr = castExpr(REAL(), target);
-  // The fixture's query has no override and must retain exact conversion,
-  // even while another query has opted into numeric conversion.
-  auto exactFunction = createCudfFunction(
-      "spark_legacy_cast", expr, pool_.get(), queryCtx_->queryConfig());
-  auto numericFunction = createCudfFunction(
-      "spark_legacy_cast", expr, pool_.get(), numericQuery->queryConfig());
-  ASSERT_NE(exactFunction, nullptr);
-  ASSERT_NE(numericFunction, nullptr);
-
-  auto input = makeRowVector(
-      {makeNullableFlatVector<float>({0.1F, -0.1F, std::nullopt})});
-  auto stream = cudfGlobalStreamPool().get_stream();
-  auto resource = get_output_mr();
-  auto table = with_arrow::toCudfTable(input, pool_.get(), stream, resource);
-  std::vector<ColumnOrView> columns;
-  columns.emplace_back(table->view().column(0));
-  const auto outputType = ROW("c0", target);
-  auto check = [&](const std::shared_ptr<CudfFunction>& function,
-                   int64_t unscaled) {
-    ASSERT_NE(function, nullptr);
-    auto result = function->eval(columns, stream, resource);
-    auto actual = with_arrow::toVeloxColumn(
-        cudf::table_view({asView(result)}),
-        pool_.get(),
-        outputType,
-        "",
-        stream,
-        resource);
-    actual->setType(outputType);
-    velox::test::assertEqualVectors(
-        makeNullableFlatVector<int64_t>(
-            {unscaled, -unscaled, std::nullopt}, target),
-        actual->childAt(0));
-  };
-  constexpr int64_t kExact = 100'000'001'490'116'120LL;
-  constexpr int64_t kNumeric = 100'000'001'490'116'119LL;
-  check(exactFunction, kExact);
-  check(numericFunction, kNumeric);
-
-  // Existing functions own their captured policy, even if the source query
-  // configs change. Newly created functions observe the updated values.
-  queryCtx_->testingOverrideConfigUnsafe(
-      {{CudfConfig::kCudfNumericFloatToDecimalEnabled, "true"}});
-  numericQuery->testingOverrideConfigUnsafe(
-      {{CudfConfig::kCudfNumericFloatToDecimalEnabled, "false"}});
-  check(numericFunction, kNumeric);
-  check(exactFunction, kExact);
-  check(
-      createCudfFunction(
-          "spark_legacy_cast", expr, pool_.get(), queryCtx_->queryConfig()),
-      kNumeric);
-  check(
-      createCudfFunction(
-          "spark_legacy_cast", expr, pool_.get(), numericQuery->queryConfig()),
-      kExact);
-}
-
-TEST_F(LegacyCastTest, numericFloatingPointToDecimalCompatibilityDifferences) {
-  queryCtx_->testingOverrideConfigUnsafe(
-      {{CudfConfig::kCudfNumericFloatToDecimalEnabled, "true"}});
-
-  // These expected values are from the pinned numeric scaled_round algorithm,
-  // not from Spark's Java 17 decimal-string conversion.
-  const auto realInput = makeFlatVector<float>({0.1F, -0.1F});
-  assertCastEquals(
-      realInput,
-      makeFlatVector<int64_t>(
-          {100'000'001'490'116'119LL, -100'000'001'490'116'119LL},
+          {100'000'001'490'116'120LL, -100'000'001'490'116'120LL, std::nullopt},
           DECIMAL(18, 18)));
   assertCastEquals(
-      makeFlatVector<double>({0.1, -0.1}),
-      makeFlatVector<int64_t>(
-          {100'000'000'000'000'012LL, -100'000'000'000'000'012LL},
-          DECIMAL(18, 18)));
-
-  // The same binary value uses different rounding when the source is DOUBLE.
-  assertCastEquals(
-      makeFlatVector<double>({static_cast<double>(0.1F)}),
-      makeFlatVector<int64_t>({100'000'001'490'116'126LL}, DECIMAL(18, 18)));
-
-  const auto doubleInput =
-      makeFlatVector<double>({std::bit_cast<double>(0xc235b5bae25aebd0ULL)});
-  assertCastEquals(
-      doubleInput,
-      makeFlatVector<int64_t>({-932'432'369'549'212LL}, DECIMAL(15, 4)));
-
-  // The order of multiplication controls whether an extra rounding digit fits.
-  assertCastEquals(
-      makeFlatVector<double>({std::bit_cast<double>(0xc70a36e2eb1c432cULL)}),
-      makeFlatVector<int128_t>(
-          {-17'014'118'346'046'921LL * DecimalUtil::kPowersOfTen[21]},
-          DECIMAL(38, 3)));
-
-  // Numeric rounding can stay below a precision boundary where Java's decimal
-  // representation overflows. This is a validity difference, not wrapped
-  // storage.
-  const auto boundaryInput = makeFlatVector<double>({1e38, -1e38});
-  const auto numericBoundary =
-      DecimalUtil::kPowersOfTen[38] - DecimalUtil::kPowersOfTen[22];
-  assertCastEquals(
-      boundaryInput,
-      makeFlatVector<int128_t>(
-          {numericBoundary, -numericBoundary}, DECIMAL(38, 0)));
-
-  // New expressions read this query's updated policy. The exact path retains
-  // Spark's values and overflow behavior.
-  queryCtx_->testingOverrideConfigUnsafe(
-      {{CudfConfig::kCudfNumericFloatToDecimalEnabled, "false"}});
-  assertCastEquals(
-      realInput,
-      makeFlatVector<int64_t>(
-          {100'000'001'490'116'120LL, -100'000'001'490'116'120LL},
-          DECIMAL(18, 18)));
-  assertCastEquals(
-      doubleInput,
+      makeFlatVector<double>({std::bit_cast<double>(0xc235b5bae25aebd0ULL)}),
       makeFlatVector<int64_t>({-932'432'369'549'211LL}, DECIMAL(15, 4)));
-  assertCastEquals(
-      boundaryInput,
-      makeNullableFlatVector<int128_t>(
-          {std::nullopt, std::nullopt}, DECIMAL(38, 0)));
-}
-
-TEST_F(LegacyCastTest, numericFloatingPointToDecimalOverflowAndNulls) {
-  queryCtx_->testingOverrideConfigUnsafe(
-      {{CudfConfig::kCudfNumericFloatToDecimalEnabled, "true"}});
-
-  // Reject overflow before narrowing and check precision again after rounding.
-  assertCastEquals(
-      makeNullableFlatVector<double>(
-          {0.0,
-           -0.0,
-           9.49,
-           -9.49,
-           9.99,
-           -9.99,
-           10.0,
-           -10.0,
-           std::bit_cast<double>(0x45308b2a2c280291ULL),
-           -std::bit_cast<double>(0x45308b2a2c280291ULL),
-           1e100,
-           -1e100,
-           std::numeric_limits<double>::max(),
-           std::numeric_limits<double>::infinity(),
-           -std::numeric_limits<double>::infinity(),
-           std::numeric_limits<double>::quiet_NaN(),
-           std::nullopt}),
-      makeNullableFlatVector<int64_t>(
-          {0,
-           0,
-           9,
-           -9,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt,
-           std::nullopt},
-          DECIMAL(1, 0)));
-
-  for (const auto& target : {DECIMAL(1, 0), DECIMAL(38, 0), DECIMAL(38, 38)}) {
-    assertCastMatchesCpu(makeFlatVector<double>({}), target);
-    assertCastMatchesCpu(
-        makeNullableFlatVector<double>(
-            {std::numeric_limits<double>::denorm_min(),
-             std::numeric_limits<double>::max(),
-             -std::numeric_limits<double>::max(),
-             std::numeric_limits<double>::infinity(),
-             -std::numeric_limits<double>::infinity(),
-             std::numeric_limits<double>::quiet_NaN(),
-             std::nullopt}),
-        target);
-    assertCastMatchesCpu(
-        makeNullableFlatVector<float>(
-            {std::numeric_limits<float>::denorm_min(),
-             std::numeric_limits<float>::max(),
-             -std::numeric_limits<float>::max(),
-             std::numeric_limits<float>::infinity(),
-             -std::numeric_limits<float>::infinity(),
-             std::numeric_limits<float>::quiet_NaN(),
-             std::nullopt}),
-        target);
-  }
 }
 
 TEST_F(LegacyCastTest, decimalRescale) {
@@ -872,22 +541,6 @@ TEST_F(LegacyCastTest, unsupportedCasts) {
             queryCtx_->queryConfig()),
         nullptr);
   }
-
-  registerSparkFunctions("test_");
-  auto prefixed = std::make_shared<core::CallTypedExpr>(
-      DOUBLE(),
-      std::vector<core::TypedExprPtr>{
-          std::make_shared<core::FieldAccessTypedExpr>(BIGINT(), "c0")},
-      "test_spark_legacy_cast");
-  EXPECT_TRUE(
-      FunctionExpression::canEvaluate(prefixed, queryCtx_->queryConfig()));
-  EXPECT_NE(
-      createCudfFunction(
-          "test_spark_legacy_cast",
-          prefixed,
-          pool_.get(),
-          queryCtx_->queryConfig()),
-      nullptr);
 }
 
 TEST_F(LegacyCastTest, constantFloatingDecimalCastFallback) {
@@ -922,46 +575,69 @@ TEST_F(LegacyCastTest, constantFloatingDecimalCastFallback) {
   EXPECT_FALSE(canExprRunOnGpu(cast, nullptr, nullptr));
 }
 
-TEST_F(LegacyCastTest, constantFloatingCastGuardUsesConfiguredPrefix) {
+TEST_F(LegacyCastTest, legacyCastIgnoresFunctionPrefix) {
   auto& config = CudfConfig::getInstance();
   const auto oldPrefix = config.functionNamePrefix;
   SCOPE_EXIT {
+    unregisterFunctions();
     config.functionNamePrefix = oldPrefix;
+    registerBuiltinFunctions(oldPrefix);
+    registerSparkFunctions("");
   };
+
+  // Clear the fixture's unprefixed registrations before testing the prefix.
+  unregisterFunctions();
+  config.functionNamePrefix = "test_";
+  registerBuiltinFunctions(config.functionNamePrefix);
+  registerSparkFunctions(config.functionNamePrefix);
+  assertCastEquals(
+      makeFlatVector<int64_t>({1, 2}), makeFlatVector<double>({1, 2}));
+
+  auto prefixed = std::make_shared<core::CallTypedExpr>(
+      DOUBLE(),
+      std::vector<core::TypedExprPtr>{
+          std::make_shared<core::FieldAccessTypedExpr>(BIGINT(), "c0")},
+      "test_spark_legacy_cast");
+  EXPECT_FALSE(
+      FunctionExpression::canEvaluate(prefixed, queryCtx_->queryConfig()));
+  EXPECT_EQ(
+      createCudfFunction(
+          "test_spark_legacy_cast",
+          prefixed,
+          pool_.get(),
+          queryCtx_->queryConfig()),
+      nullptr);
+
   auto constant = std::make_shared<core::ConstantTypedExpr>(
       DOUBLE(), variant(1.2344499999999998));
   auto zero = std::make_shared<core::ConstantTypedExpr>(DOUBLE(), variant(0.0));
   auto foldedInput = std::make_shared<core::CallTypedExpr>(
       DOUBLE(), std::vector<core::TypedExprPtr>{constant, zero}, "add");
-  for (const auto& prefix : {"", "test_"}) {
-    config.functionNamePrefix = prefix;
-    const auto name = config.functionNamePrefix + "spark_legacy_cast";
-    for (const auto& target : std::vector<TypePtr>{DECIMAL(15, 4), BIGINT()}) {
-      for (const auto& input :
-           std::vector<core::TypedExprPtr>{constant, foldedInput}) {
-        auto nestedCast = [&](const std::string& castName) {
-          auto cast = std::make_shared<core::CallTypedExpr>(
-              target, std::vector<core::TypedExprPtr>{input}, castName);
-          return std::make_shared<core::CallTypedExpr>(
-              BOOLEAN(), std::vector<core::TypedExprPtr>{cast}, "is_null");
-        };
-        EXPECT_TRUE(containsConstantFloatingNumericCast(
-            nestedCast(name), queryCtx_.get(), pool_.get()));
-        // A lookalike suffix must not reject an unrelated function.
-        EXPECT_FALSE(containsConstantFloatingNumericCast(
-            nestedCast("unrelated_" + name), queryCtx_.get(), pool_.get()));
-        if (!config.functionNamePrefix.empty()) {
-          EXPECT_FALSE(containsConstantFloatingNumericCast(
-              nestedCast("spark_legacy_cast"), queryCtx_.get(), pool_.get()));
-        }
-      }
-    }
+  for (const auto& input :
+       std::vector<core::TypedExprPtr>{constant, foldedInput}) {
+    auto nestedCast = [&](const std::string& castName) {
+      auto cast = std::make_shared<core::CallTypedExpr>(
+          DECIMAL(15, 4), std::vector<core::TypedExprPtr>{input}, castName);
+      return std::make_shared<core::CallTypedExpr>(
+          BOOLEAN(), std::vector<core::TypedExprPtr>{cast}, "test_isnull");
+    };
+    EXPECT_TRUE(containsConstantFloatingDecimalCast(
+        nestedCast("spark_legacy_cast"), queryCtx_.get(), pool_.get()));
+    // A lookalike suffix must not reject an unrelated function.
+    EXPECT_FALSE(containsConstantFloatingDecimalCast(
+        nestedCast("test_spark_legacy_cast"), queryCtx_.get(), pool_.get()));
   }
 }
 
-TEST_F(LegacyCastTest, constantFloatingIntegralCastFallback) {
-  for (const auto& target :
-       std::vector<TypePtr>{TINYINT(), SMALLINT(), INTEGER(), BIGINT()}) {
+TEST_F(LegacyCastTest, constantFloatingIntegralCast) {
+  const auto data = makeRowVector({makeFlatVector<int32_t>({0})});
+  // Spark narrows to TINYINT and SMALLINT through a saturated INTEGER.
+  for (const auto& expected : std::vector<VectorPtr>{
+           makeFlatVector<int8_t>({-1}),
+           makeFlatVector<int16_t>({-1}),
+           makeFlatVector<int32_t>({INT32_MAX}),
+           makeFlatVector<int64_t>({INT64_MAX})}) {
+    const auto& target = expected->type();
     for (const auto& source : std::vector<TypePtr>{REAL(), DOUBLE()}) {
       SCOPED_TRACE(source->toString() + " -> " + target->toString());
       const auto upperBound =
@@ -980,18 +656,17 @@ TEST_F(LegacyCastTest, constantFloatingIntegralCastFallback) {
             target,
             std::vector<core::TypedExprPtr>{input},
             "spark_legacy_cast");
-        // CPU constant folding does not saturate some integral upper bounds
-        // like Spark and the column kernel do.
-        EXPECT_FALSE(canExprRunOnGpu(cast, execCtx_.queryCtx(), pool_.get()));
+        ASSERT_TRUE(canExprRunOnGpu(cast, execCtx_.queryCtx(), pool_.get()));
+        velox::test::assertEqualVectors(expected, evaluate(cast, data));
         auto comparison = std::make_shared<core::CallTypedExpr>(
             BOOLEAN(),
             std::vector<core::TypedExprPtr>{
                 std::make_shared<core::FieldAccessTypedExpr>(target, "c0"),
                 cast},
             "lessthan");
-        EXPECT_FALSE(
+        EXPECT_TRUE(
             canExprRunOnGpu(comparison, execCtx_.queryCtx(), pool_.get()));
-        EXPECT_FALSE(canJoinFilterRunOnGpu(
+        EXPECT_TRUE(canJoinFilterRunOnGpu(
             comparison, execCtx_.queryCtx(), pool_.get()));
       }
       auto cast = std::make_shared<core::CallTypedExpr>(

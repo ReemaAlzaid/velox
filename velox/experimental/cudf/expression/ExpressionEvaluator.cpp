@@ -1379,7 +1379,9 @@ class BinaryFunction : public CudfFunction {
           *expr->inputs()[0]->type(), *expr->inputs()[1]->type());
       VELOX_CHECK(
           decimalComparisonType_.has_value(),
-          "Decimal comparison requires more than 38 digits");
+          "Decimal comparison requires more than 38 digits: {} vs {}",
+          expr->inputs()[0]->type()->toString(),
+          expr->inputs()[1]->type()->toString());
     }
     if (expr->inputs()[0]->isConstantKind()) {
       left_ = makeScalarFromConstantExpr(expr->inputs()[0], pool);
@@ -4149,36 +4151,28 @@ std::unordered_set<std::string> referencedInputFields(
   return fields;
 }
 
-// CPU floating-to-decimal folding can differ from Spark. Keep the constant
-// numeric-cast fallback until Spark-side folding is supported.
-// TODO: Align CPU floating-to-decimal conversion with Spark. Tracking
-// discussion:
-// https://github.com/velox-foundation/velox/pull/19623#discussion_r4554459405
-bool containsConstantFloatingNumericCast(
+// TODO: Remove this check once CPU folding rounds floating-point values to
+// DECIMAL the same way as Spark.
+// https://github.com/velox-foundation/velox/issues/21156
+bool containsConstantFloatingDecimalCast(
     const core::TypedExprPtr& expr,
     core::QueryCtx* queryCtx,
     memory::MemoryPool* pool) {
   if (expr->isCallKind() && expr->inputs().size() == 1 &&
-      (expr->type()->isDecimal() || expr->type()->isTinyint() ||
-       expr->type()->isSmallint() || expr->type()->isInteger() ||
-       expr->type()->isBigint()) &&
-      exprRegistryName(expr) ==
-          CudfConfig::getInstance().functionNamePrefix + "spark_legacy_cast") {
+      expr->type()->isDecimal() &&
+      exprRegistryName(expr) == "spark_legacy_cast") {
     const auto& input = expr->inputs()[0];
     if (input->type()->isReal() || input->type()->isDouble()) {
       const auto optimizedInput = queryCtx != nullptr && pool != nullptr
           ? expression::optimize(input, queryCtx, pool)
           : input;
       if (optimizedInput->isConstantKind()) {
-        LOG_FALLBACK(
-            "Constant Spark floating-point casts to integral or decimal "
-            "types require Spark-side folding");
         return true;
       }
     }
   }
   for (const auto& input : expr->inputs()) {
-    if (containsConstantFloatingNumericCast(input, queryCtx, pool)) {
+    if (containsConstantFloatingDecimalCast(input, queryCtx, pool)) {
       return true;
     }
   }
@@ -4339,7 +4333,9 @@ bool canExprRunOnGpu(
     const core::TypedExprPtr& expr,
     core::QueryCtx* queryCtx,
     memory::MemoryPool* pool) {
-  if (containsConstantFloatingNumericCast(expr, queryCtx, pool)) {
+  if (containsConstantFloatingDecimalCast(expr, queryCtx, pool)) {
+    LOG_FALLBACK(
+        "CPU folding of a floating-point cast to DECIMAL can differ from Spark");
     return false;
   }
   return canOptimizedExprRunOnGpu(
@@ -4350,7 +4346,10 @@ bool canJoinFilterRunOnGpu(
     const core::TypedExprPtr& filter,
     core::QueryCtx* queryCtx,
     memory::MemoryPool* pool) {
-  if (containsConstantFloatingNumericCast(filter, queryCtx, pool)) {
+  if (containsConstantFloatingDecimalCast(filter, queryCtx, pool)) {
+    LOG_FALLBACK(
+        "CPU folding of a floating-point cast to DECIMAL in a join filter "
+        "can differ from Spark");
     return false;
   }
   // The filter is optimized first, so that a cast of a literal folds away
