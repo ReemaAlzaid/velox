@@ -36,7 +36,6 @@
 #include "velox/common/time/Timer.h"
 #include "velox/exec/Exchange.h"
 #include "velox/exec/ExchangeTransportRegistry.h"
-#include "velox/exec/FixedPointLoop.h"
 #include "velox/exec/HashJoinBridge.h"
 #include "velox/exec/InMemoryExchangeClient.h"
 #include "velox/exec/IndexLookupJoinBridge.h"
@@ -52,6 +51,7 @@
 #include "velox/exec/TableScan.h"
 #include "velox/exec/Task.h"
 #include "velox/exec/VectorSearchJoinBridge.h"
+#include "velox/exec/fixedpoint/FixedPointLoop.h"
 
 using facebook::velox::common::testutil::TestValue;
 
@@ -1555,7 +1555,7 @@ bool Task::initializePartitionOutput() {
           partitionedOutputNode->kind(),
           partitionedOutputNode->numPartitions(),
           numOutputDrivers,
-          partitionedOutputNode->transportOptions());
+          planFragment_.outputTransportOptions);
     } catch (...) {
       initializeError = std::current_exception();
     }
