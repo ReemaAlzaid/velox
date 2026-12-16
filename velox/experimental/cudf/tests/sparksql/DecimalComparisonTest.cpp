@@ -48,6 +48,12 @@ class DecimalComparisonTest : public CudfFunctionBaseTest {
     unregisterCudf();
   }
 
+  static void restoreFunctions() {
+    unregisterFunctions();
+    registerBuiltinFunctions(CudfConfig::getInstance().functionNamePrefix);
+    registerSparkFunctions("");
+  }
+
   VectorPtr makeDecimalVector(
       const TypePtr& type,
       const std::vector<std::optional<int128_t>>& values) {
@@ -611,6 +617,9 @@ TEST_F(DecimalComparisonTest, aliasesRejectExcessPrecision) {
 
 TEST_F(DecimalComparisonTest, registrationScope) {
   const std::string prefix = "comparison_scope_";
+  SCOPE_EXIT {
+    restoreFunctions();
+  };
   registerBuiltinFunctions(prefix);
   auto left =
       std::make_shared<core::FieldAccessTypedExpr>(DECIMAL(18, 0), "left");
@@ -687,6 +696,9 @@ TEST_F(DecimalComparisonTest, selection) {
     }
   }
 
+  SCOPE_EXIT {
+    restoreFunctions();
+  };
   registerSparkFunctions("spark_");
   auto decimal =
       std::make_shared<core::FieldAccessTypedExpr>(DECIMAL(18, 2), "value");

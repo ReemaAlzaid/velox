@@ -136,6 +136,19 @@ struct CastFloatingDecimal {
   int32_t exponent;
 };
 
+// Follow FloatingDecimal.estimateDecExp as in JavaFloatingDecimal.cpp.
+// Java rounds each operation separately. A fused multiply-add can change the
+// floor and select a different comparison width.
+__device__ inline int32_t estimateDecimalExponent(
+    uint64_t fraction,
+    int32_t binaryExponent) {
+  const double mantissa = __longlong_as_double((1023LL << 52) | fraction);
+  const double estimate = __dadd_rn(
+      __dadd_rn(__dmul_rn(mantissa - 1.5, 0.289529654), 0.176091259),
+      __dmul_rn(static_cast<double>(binaryExponent), 0.301029995663981));
+  return __double2int_rd(estimate);
+}
+
 __device__ inline void scaledFraction(
     uint64_t significand,
     int32_t exponent,
@@ -174,8 +187,8 @@ __device__ inline void scaledFraction(
 // binary double is represented as 9.999999999999999e22 on these Java versions.
 __device__ inline CastFloatingDecimal floatingDecimal(uint64_t absoluteBits) {
   const auto binaryExponent = static_cast<int32_t>(absoluteBits >> 52) - 1023;
-  const uint64_t significand =
-      (absoluteBits & 0xfffffffffffffULL) | (uint64_t{1} << 52);
+  const uint64_t fraction = absoluteBits & 0xfffffffffffffULL;
+  const uint64_t significand = fraction | (uint64_t{1} << 52);
   const int32_t valueExponent = binaryExponent - 52;
 
   // Java's integer conversion path preserves more digits than a shortest
@@ -192,31 +205,13 @@ __device__ inline CastFloatingDecimal floatingDecimal(uint64_t absoluteBits) {
     return {(integer + divisor / 2) / divisor, dropped};
   }
 
-  // Integer approximation of floor(log10(2^binaryExponent)); normalization
-  // below makes the decimal exponent exact without floating-point log/pow.
-  const int32_t scaledExponent = binaryExponent * 78913;
-  int32_t decimalExponent = scaledExponent / 262144;
-  if (scaledExponent < 0 && scaledExponent % 262144 != 0) {
-    --decimalExponent;
-  }
+  int32_t decimalExponent = estimateDecimalExponent(fraction, binaryExponent);
   const int32_t exponent = valueExponent - 2;
   CastUInt256 numerator;
   CastUInt256 denominator;
   CastUInt256 margin;
   scaledFraction(
       significand, exponent, decimalExponent, numerator, denominator, margin);
-  auto tenDenominator = denominator;
-  tenDenominator.multiply(10);
-  if (numerator.compare(tenDenominator) >= 0) {
-    ++decimalExponent;
-    scaledFraction(
-        significand, exponent, decimalExponent, numerator, denominator, margin);
-  } else if (numerator.compare(denominator) < 0) {
-    --decimalExponent;
-    scaledFraction(
-        significand, exponent, decimalExponent, numerator, denominator, margin);
-  }
-
   const int32_t denominatorZeros = denominator.trailingZeros();
   const int32_t marginZeros = margin.trailingZeros();
   const int32_t cancelled =
@@ -224,7 +219,7 @@ __device__ inline CastFloatingDecimal floatingDecimal(uint64_t absoluteBits) {
   numerator.shiftRight(cancelled);
   denominator.shiftRight(cancelled);
   margin.shiftRight(cancelled);
-  tenDenominator = denominator;
+  auto tenDenominator = denominator;
   tenDenominator.multiply(10);
 
   // Preserve the legacy Java small-integer interval decisions. Its signed
@@ -232,6 +227,8 @@ __device__ inline CastFloatingDecimal floatingDecimal(uint64_t absoluteBits) {
   // decisions affect observable decimal digits (e.g. around 2.4e25), so doing
   // every comparison in unlimited precision would not reproduce Spark's input
   // to BigDecimal. Unsigned arithmetic below makes wraparound well-defined.
+  // Java computes Bbits and tenSbits using the estimated decimal exponent,
+  // before correcting a leading zero just below a power of ten.
   int32_t numeratorBits = 55 + (exponent > 0 ? exponent : 0) - cancelled;
   if (decimalExponent < 0) {
     CastUInt256 powerOfFive(1);
@@ -244,6 +241,12 @@ __device__ inline CastFloatingDecimal floatingDecimal(uint64_t absoluteBits) {
   const int32_t comparisonBits = numeratorBits < 32 && tenDenominatorBits < 32
       ? 32
       : (numeratorBits < 64 && tenDenominatorBits < 64 ? 64 : 0);
+
+  if (numerator.compare(denominator) < 0) {
+    --decimalExponent;
+    numerator.multiply(10);
+    margin.multiply(10);
+  }
 
   uint64_t digits = 0;
   int32_t count = 0;
@@ -259,6 +262,7 @@ __device__ inline CastFloatingDecimal floatingDecimal(uint64_t absoluteBits) {
     bool low = numerator.compare(margin) < 0;
     auto upper = numerator;
     upper.add(margin);
+    // Only Java's FDBigInteger path accepts an exact upper tie.
     bool high = upper.compare(denominator) >= 0;
     if (comparisonBits != 0) {
       const uint64_t mask = comparisonBits == 32 ? 0xffffffffULL : ~uint64_t{0};

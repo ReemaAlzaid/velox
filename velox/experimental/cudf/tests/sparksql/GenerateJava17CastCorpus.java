@@ -45,7 +45,10 @@ class GenerateJava17CastCorpus {
   private static final double[] BOUNDARIES = {
     0.00005, 0.0001, 0.1, 0.5, 1.23445, 9.5, 9.995, 999.995, 37.175,
     45035996273704.96, 18014398509481984.0, 9223372036854775808.0,
-    1e-38, 1e-19, 1e19, 1e23, 2e25, 1e38
+    1e-38, 1e-19, 1e19, 1e23, 2e25, 1e38,
+    // Exact upper ties. The second input also has a decimal exponent estimate
+    // one too high, which makes Java select its wide arithmetic path.
+    1.024e26, Double.longBitsToDouble(0x45549d8a796e6636L)
   };
 
   private static Set<Long> doubleBits() {

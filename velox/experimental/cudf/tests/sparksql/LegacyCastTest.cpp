@@ -21,6 +21,7 @@
 #include "velox/experimental/cudf/tests/CudfFunctionBaseTest.h"
 #include "velox/experimental/cudf/tests/sparksql/Java17CastCorpus.h"
 
+#include "velox/functions/sparksql/JavaFloatingDecimal.h"
 #include "velox/functions/sparksql/SparkQueryConfig.h"
 #include "velox/functions/sparksql/registration/Register.h"
 #include "velox/type/DecimalUtil.h"
@@ -398,6 +399,26 @@ TEST_F(LegacyCastTest, floatingPointToDecimal) {
 TEST_F(LegacyCastTest, floatingPointToDecimalJava17Corpus) {
   assertJava17Corpus<double>(java17_cast::kDoubleCases);
   assertJava17Corpus<float>(java17_cast::kRealCases);
+}
+
+TEST_F(LegacyCastTest, floatingPointToDecimalUpperTies) {
+  // The exact decimal 10^23 is halfway between the double literal and its
+  // successor. Doubling preserves that tie across Java's transition from
+  // 64-bit to wide arithmetic, including 1.024e26.
+  std::vector<double> inputs;
+  std::vector<int128_t> expected;
+  for (double value = 1e23; value < 1e38; value *= 2) {
+    inputs.push_back(value);
+    const auto digits = functions::sparksql::toJavaDecimalDigits(value);
+    // All values in this range are integral, so only zero padding is needed.
+    ASSERT_GE(digits.decimalExponent, digits.size);
+    std::string text(digits.digits.data(), digits.size);
+    text.resize(digits.decimalExponent, '0');
+    expected.push_back(HugeInt::parse(text));
+  }
+  assertCastEquals(
+      makeFlatVector<double>(inputs),
+      makeFlatVector<int128_t>(expected, DECIMAL(38, 0)));
 }
 
 TEST_F(LegacyCastTest, floatingPointToDecimalFastPathBoundaries) {
