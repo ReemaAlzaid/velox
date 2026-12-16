@@ -259,7 +259,7 @@ __device__ inline CastFloatingDecimal floatingDecimal(uint64_t absoluteBits) {
     bool low = numerator.compare(margin) < 0;
     auto upper = numerator;
     upper.add(margin);
-    bool high = upper.compare(denominator) > 0;
+    bool high = upper.compare(denominator) >= 0;
     if (comparisonBits != 0) {
       const uint64_t mask = comparisonBits == 32 ? 0xffffffffULL : ~uint64_t{0};
       const uint64_t sign = uint64_t{1} << (comparisonBits - 1);
