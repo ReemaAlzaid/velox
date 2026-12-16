@@ -263,7 +263,11 @@ bool canJoinFilterRunOnGpu(
     memory::MemoryPool* pool);
 
 /// Returns true if 'expr' contains a Spark floating-point cast to DECIMAL
-/// with a constant or foldable input. Check the original expression because
+/// Returns true if 'expr' contains a Spark floating-point cast to DECIMAL
+/// with a constant or foldable input. Callers pass the unfolded expression,
+/// since CPU folding can erase the cast and produce a different result from
+/// Spark. With no query context or pool, detects only inputs that are already
+/// constants.
 /// CPU folding can erase the cast and produce a different result from Spark.
 /// With no query context or pool, detects only inputs that are already
 /// constants.
